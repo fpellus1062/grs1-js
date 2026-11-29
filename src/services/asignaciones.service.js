@@ -41,6 +41,7 @@ const db = require('../config/db');
 const { tieneAlgunPermiso } = require('./permisos.service');
 const ApiError = require('../utils/ApiError');
 const { withRetry } = require('../utils/retry');
+const { parseAsignacionesCsv } = require('../utils/asignacionesImportCsv');
 
 // ══════════════════════════════════════════════════════════════
 // HELPERS
@@ -530,6 +531,13 @@ async function upsertBorradorRow(
       error?.code === '23505' &&
       String(error?.constraint || '').includes('uq_borrador_agente_fecha');
     if (!duplicateByFecha) throw error;
+    if (hasExpected) {
+      throw new ApiError(
+        409,
+        'Celda modificada por otro usuario. Recargue el cuadrante.',
+        { conflict: true }
+      );
+    }
 
     const retryUpd = await client.query(
       `UPDATE asignaciones_borrador
@@ -928,6 +936,92 @@ async function obtenerFilasOrigen(
 // ══════════════════════════════════════════════════════════════
 
 // ── Listar borradores ────────────────────────────────────────
+
+exports.getPernoctasDashboard = async (anio, mesSeleccionado, borradorId, source, user, arsUnidadId) =>
+  withClient(async (client) => {
+    const arsId = requireArsId(arsUnidadId);
+    let seleccionado = null;
+    if (source === 'borrador' && borradorId) {
+      seleccionado = await resolveBorrador(client, {
+        anio, mes: mesSeleccionado, borrador_id: borradorId,
+        user, autoCreate: false, arsUnidadId: arsId,
+      });
+      if (Number(seleccionado.anio) !== anio || Number(seleccionado.mes) !== mesSeleccionado) {
+        throw new ApiError(400, 'El borrador no corresponde al período seleccionado');
+      }
+    }
+
+    const { rows: cuadrantes } = await client.query(
+      `SELECT cp.id, cp.nombre, cp.mes_referencia AS mes,
+              cp.fecha_inicio::text AS fecha_inicio, cp.fecha_fin::text AS fecha_fin,
+              EXISTS (SELECT 1 FROM asignaciones_borradores b
+                       WHERE b.ars_unidad_id = cp.ars_unidad_id
+                         AND b.anio = cp.anio_referencia AND b.mes = cp.mes_referencia
+                         AND b.estado IN ('validado', 'modificado')) AS tiene_canonico,
+              EXISTS (SELECT 1 FROM asignaciones a
+                       WHERE a.ars_unidad_id = cp.ars_unidad_id
+                         AND a.anio = cp.anio_referencia AND a.mes = cp.mes_referencia) AS tiene_definitivo
+         FROM cuadrantes_planificacion cp
+        WHERE cp.ars_unidad_id = $1 AND cp.anio_referencia = $2 AND cp.estado <> 'archivado'
+        ORDER BY cp.mes_referencia, cp.id`,
+      [arsId, anio]
+    );
+    let borradorIds = [];
+    if (source === 'borrador') {
+      const canViewAll = await canViewAllBorradores(user);
+      const params = [arsId, anio];
+      let visibility = '';
+      if (!canViewAll) {
+        params.push(user.id);
+        visibility = " AND (b.propietario_id = $3 OR b.estado = 'validado')";
+      }
+      const { rows: borradores } = await client.query(
+        `SELECT DISTINCT ON (b.mes) b.id, b.mes, b.nombre, b.version
+           FROM asignaciones_borradores b
+          WHERE b.ars_unidad_id = $1 AND b.anio = $2 AND b.estado <> 'archivado'${visibility}
+          ORDER BY b.mes, (b.estado IN ('validado', 'modificado')) DESC,
+                   b.updated_at DESC NULLS LAST, b.id DESC`,
+        params
+      );
+      const porMes = new Map(borradores.map((b) => [Number(b.mes), b]));
+      if (seleccionado) porMes.set(mesSeleccionado, seleccionado);
+      cuadrantes.forEach((cuadrante) => {
+        const borrador = porMes.get(Number(cuadrante.mes));
+        cuadrante.tiene_borrador = !!borrador;
+        cuadrante.borrador = borrador
+          ? { id: Number(borrador.id), nombre: borrador.nombre, version: borrador.version }
+          : null;
+      });
+      borradorIds = Array.from(porMes.values(), (b) => Number(b.id));
+    }
+
+    const disponibles = cuadrantes.filter((item) => source === 'definitivo' || item.tiene_borrador);
+    if (!disponibles.length) return { cuadrantes, asignaciones: [] };
+    const tabla = source === 'borrador' ? 'asignaciones_borrador' : 'asignaciones';
+    const tablaServicios = source === 'borrador'
+      ? 'asignaciones_borrador_servicios' : 'asignaciones_servicios';
+    const claveServicio = source === 'borrador' ? 'asignacion_borrador_id' : 'asignacion_id';
+    const condicionPeriodo = source === 'borrador'
+      ? 'AND asig.borrador_id = ANY($3::int[]) AND asig.anio = cp.anio_referencia AND asig.mes = cp.mes_referencia'
+      : '';
+    const params = [arsId, disponibles.map((item) => Number(item.id))];
+    if (source === 'borrador') params.push(borradorIds);
+    const { rows: asignaciones } = await client.query(
+      `SELECT cp.id AS cuadrante_id, cp.mes_referencia AS mes, asig.id, asig.fecha::text AS fecha,
+              asig.agente_id, ag.tip AS agente_tip, ag.nombre AS agente_nombre,
+              ag.apellido_1 AS agente_apellido1, ag.empleo_id, s.actividad_id
+         FROM cuadrantes_planificacion cp
+         JOIN cuadrantes_planificacion_dias d ON d.cuadrante_id = cp.id
+         JOIN ${tabla} asig ON asig.ars_unidad_id = cp.ars_unidad_id AND asig.fecha = d.fecha ${condicionPeriodo}
+         JOIN agentes ag ON ag.id = asig.agente_id
+         LEFT JOIN ${tablaServicios} s ON s.${claveServicio} = asig.id AND s.ars_unidad_id = cp.ars_unidad_id
+        WHERE cp.ars_unidad_id = $1 AND cp.id = ANY($2::int[])
+          AND asig.turno_id = 99999
+          AND ag.fecha_baja IS NULL AND COALESCE(ag.situacion_id, '') <> 'REBASE'`,
+      params
+    );
+    return { cuadrantes, asignaciones };
+  });
 
 exports.getBorradores = async (anio, mes, user, arsUnidadId) => {
   const arsId = requireArsId(arsUnidadId);
@@ -1412,7 +1506,7 @@ exports.getCuadrante = (
 // ★ REFACTOR: Devuelve la fila enriquecida con turno + servicios
 //   para que el frontend pueda actualizar solo la celda sin recargar
 
-exports.upsert = (data, user, arsUnidadId) => {
+async function upsertConClient(client, data, user, arsUnidadId) {
   const {
     anio,
     mes,
@@ -1428,7 +1522,6 @@ exports.upsert = (data, user, arsUnidadId) => {
   const requestedMes = Number(mes);
   const periodoDia = 1;
 
-  return withTransaction(async (client) => {
     const arsId = requireArsId(arsUnidadId);
     // @ts-ignore
     const borrador = await resolveBorrador(client, {
@@ -1537,7 +1630,142 @@ exports.upsert = (data, user, arsUnidadId) => {
       servicios: serviciosRows,
       devengos: { pending: true },
     };
-  });
+}
+
+exports.upsert = (data, user, arsUnidadId) =>
+  withTransaction((client) => upsertConClient(client, data, user, arsUnidadId));
+
+exports.importarCsv = (buffer, cuadranteId, borradorId, user, arsUnidadId) => {
+  const items = parseAsignacionesCsv(buffer);
+  const arsId = requireArsId(arsUnidadId);
+  if (!Number.isInteger(Number(cuadranteId)) || Number(cuadranteId) <= 0 ||
+      !Number.isInteger(Number(borradorId)) || Number(borradorId) <= 0) {
+    throw new ApiError(400, 'Seleccione un cuadrante y un borrador');
+  }
+
+  return withRetry(() => withTransaction(async (client) => {
+    const { rows: cuadrantes } = await client.query(
+      `SELECT id, anio_referencia, mes_referencia, estado
+         FROM cuadrantes_planificacion
+        WHERE id = $1 AND ars_unidad_id = $2
+        FOR SHARE`,
+      [Number(cuadranteId), arsId]
+    );
+    const cuadrante = cuadrantes[0];
+    if (!cuadrante || cuadrante.estado !== 'activo') {
+      throw new ApiError(400, 'El cuadrante seleccionado no existe o no está activo');
+    }
+
+    await client.query(
+      'SELECT id FROM asignaciones_borradores WHERE id = $1 AND ars_unidad_id = $2 FOR UPDATE',
+      [Number(borradorId), arsId]
+    );
+    const borrador = await resolveBorrador(client, {
+      anio: Number(cuadrante.anio_referencia),
+      mes: Number(cuadrante.mes_referencia),
+      borrador_id: Number(borradorId),
+      user,
+      autoCreate: false,
+      arsUnidadId: arsId,
+    });
+    if (Number(borrador.anio) !== Number(cuadrante.anio_referencia) ||
+        Number(borrador.mes) !== Number(cuadrante.mes_referencia) ||
+        borrador.estado === 'archivado') {
+      throw new ApiError(400, 'El borrador no corresponde al cuadrante seleccionado');
+    }
+    const tips = Array.from(new Set(items.map((item) => item.tip)));
+    const codigos = Array.from(new Set(items.map((item) => item.actividad)));
+    const { rows: agentes } = await client.query(
+      `SELECT id, UPPER(TRIM(tip)) AS tip
+         FROM agentes
+        WHERE ars_unidad_id = $1 AND fecha_baja IS NULL
+          AND COALESCE(situacion_id, '') <> 'REBASE'
+          AND UPPER(TRIM(tip)) = ANY($2::text[])`,
+      [arsId, tips]
+    );
+    const { rows: actividades } = await client.query(
+      `SELECT id_actividad, UPPER(TRIM(actividad)) AS codigo, disponible
+         FROM actividades
+        WHERE UPPER(TRIM(actividad)) = ANY($1::text[])`,
+      [codigos]
+    );
+    const { rows: dias } = await client.query(
+      'SELECT fecha::text AS fecha FROM cuadrantes_planificacion_dias WHERE cuadrante_id = $1',
+      [cuadrante.id]
+    );
+    const { rows: turnos } = await client.query(
+      'SELECT id_turno FROM turnos WHERE id_turno = ANY($1::int[]) AND baja_at IS NULL',
+      [[1, 99999]]
+    );
+
+    function groupBy(rows, key) {
+      const map = new Map();
+      rows.forEach((row) => {
+        const value = row[key];
+        if (!map.has(value)) map.set(value, []);
+        map.get(value).push(row);
+      });
+      return map;
+    }
+    const agentesByTip = groupBy(agentes, 'tip');
+    const actividadesByCodigo = groupBy(actividades, 'codigo');
+    const fechasValidas = new Set(dias.map((dia) => String(dia.fecha).slice(0, 10)));
+    const turnosValidos = new Set(turnos.map((turno) => Number(turno.id_turno)));
+    const errores = [];
+
+    items.forEach((item) => {
+      const matchesAgente = agentesByTip.get(item.tip) || [];
+      const matchesActividad = actividadesByCodigo.get(item.actividad) || [];
+      const problems = [];
+      if (matchesAgente.length !== 1) {
+        problems.push(matchesAgente.length ? 'TIP ambiguo en la ARS' : 'TIP no encontrado o agente no activo en la ARS');
+      }
+      if (matchesActividad.length !== 1) {
+        problems.push(matchesActividad.length ? 'código de actividad ambiguo' : 'código de actividad no encontrado');
+      }
+      if (!fechasValidas.has(item.fecha)) problems.push('fecha fuera del cuadrante');
+      if (matchesActividad.length === 1) {
+        item.agente_id = matchesAgente.length === 1 ? Number(matchesAgente[0].id) : null;
+        item.actividad_id = Number(matchesActividad[0].id_actividad);
+        item.turno_id = item.pernocta ||
+          String(matchesActividad[0].disponible || '').trim().toLowerCase() === 'pernocta'
+          ? 99999 : 1;
+        if (!turnosValidos.has(item.turno_id)) problems.push('el turno requerido no está activo');
+      }
+      if (problems.length) errores.push({ fila: item.fila, error: problems.join('; ') });
+    });
+    if (errores.length) {
+      throw new ApiError(400, 'El fichero contiene errores; no se ha importado ninguna fila', { errores });
+    }
+
+    let creadas = 0;
+    let editadas = 0;
+    items.sort((a, b) => a.agente_id - b.agente_id || a.fecha.localeCompare(b.fecha));
+    for (const item of items) {
+      const { rows: anteriores } = await client.query(
+        `SELECT revision, observaciones
+           FROM asignaciones_borrador
+          WHERE borrador_id = $1 AND agente_id = $2 AND fecha = $3::date AND ars_unidad_id = $4
+          FOR UPDATE`,
+        [borrador.id, item.agente_id, item.fecha, arsId]
+      );
+      const anterior = anteriores[0];
+      await upsertConClient(client, {
+        anio: Number(borrador.anio),
+        mes: Number(borrador.mes),
+        borrador_id: Number(borrador.id),
+        agente_id: item.agente_id,
+        fecha: item.fecha,
+        turno_id: item.turno_id,
+        actividad_ids: [item.actividad_id],
+        observaciones: anterior ? anterior.observaciones : null,
+        revision: anterior ? Number(anterior.revision) : -1,
+      }, user, arsId);
+      if (anterior) editadas++;
+      else creadas++;
+    }
+    return { creadas, editadas, total: items.length, devengos: { pending: true } };
+  }), { maxRetries: 3, baseDelay: 100 });
 };
 
 // ── Bulk (varios agentes × varios días) ──────────────────────

@@ -192,6 +192,25 @@ exports.getCuadrante = async (req, res, next) => {
   }
 };
 
+exports.getPernoctasDashboard = async (req, res, next) => {
+  try {
+    const anio = Number(req.query.anio);
+    const mes = Number(req.query.mes);
+    const source = String(req.query.source || '');
+    const borradorId = req.query.borrador_id ? Number(req.query.borrador_id) : null;
+    if (!Number.isInteger(anio) || anio < 1 || anio > 9999 ||
+        !Number.isInteger(mes) || mes < 1 || mes > 12 ||
+        !['borrador', 'definitivo'].includes(source) ||
+        (borradorId !== null && (!Number.isInteger(borradorId) || borradorId <= 0))) {
+      return next(new ApiError(400, 'Filtros de pernoctas no válidos'));
+    }
+    const result = await service.getPernoctasDashboard(anio, mes, borradorId, source, req.user, req.arsId);
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    next(error instanceof ApiError ? error : new ApiError(500, error.message || 'Error al cargar pernoctas'));
+  }
+};
+
 exports.getBorradores = async (req, res, next) => {
   try {
     const { anio, mes } = req.params;
@@ -289,6 +308,24 @@ exports.upsert = async (req, res, next) => {
         error.details || null
       )
     );
+  }
+};
+
+exports.importarCsv = async (req, res, next) => {
+  try {
+    if (!req.file || !/\.csv$/i.test(req.file.originalname)) {
+      throw new ApiError(400, 'Seleccione un fichero CSV');
+    }
+    const result = await service.importarCsv(
+      req.file.buffer,
+      req.body.cuadrante_id,
+      req.body.borrador_id,
+      req.user,
+      req.arsId
+    );
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    next(error instanceof ApiError ? error : new ApiError(400, error.message));
   }
 };
 
@@ -724,7 +761,7 @@ function parseInformeAgentesParams(req) {
 
 exports.getInformeAgentesActividadesContexto = async (req, res, next) => {
   try {
-    const contexto = await informeAgentesActividadesService.getContexto();
+    const contexto = await informeAgentesActividadesService.getContexto(req.arsId);
     res.json({ ok: true, ...contexto });
   } catch (error) {
     next(new ApiError(500, error.message || 'Error al cargar el informe'));
@@ -773,7 +810,7 @@ exports.exportarInformeAgentesActividades = async (req, res, next) => {
     const ajustes = {};
     Object.entries(ajustesRaw).forEach(([key, value]) => {
       const parsed = Number(value);
-      if (/^\d+:\d+$/.test(key) && Number.isInteger(parsed)) ajustes[key] = parsed;
+      if (/^\d+:(?:c\d+|p\d+_\d+):\d+$/.test(key) && Number.isInteger(parsed)) ajustes[key] = parsed;
     });
     await informeAgentesActividadesExcelService.exportar(res, data, ajustes);
   } catch (error) {

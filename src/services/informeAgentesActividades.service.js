@@ -37,12 +37,27 @@ function buildWeeks(fechaInicio, fechaFin) {
 function buildReport({ periodo, semanas, actividades, counts }) {
   const activityIds = (actividades || []).map((item) => Number(item.id_actividad));
   const agentes = new Map();
+  const cuadrantes = new Map();
 
   (counts || []).forEach((count) => {
     const agenteId = Number(count.agente_id);
     const actividadId = Number(count.actividad_id);
     const semana = Number(count.num_semana);
     if (!agenteId || !activityIds.includes(actividadId) || !semana) return;
+    const key = count.cuadrante_id
+      ? `c${Number(count.cuadrante_id)}`
+      : `p${Number(count.anio || 0)}_${Number(count.mes || 0)}`;
+    if (!cuadrantes.has(key)) {
+      cuadrantes.set(key, {
+        key,
+        id: count.cuadrante_id ? Number(count.cuadrante_id) : null,
+        nombre: count.cuadrante_nombre || `Sin cuadrante (${count.mes || '?'} / ${count.anio || '?'})`,
+        anio: Number(count.anio || 0),
+        mes: Number(count.mes || 0),
+        actividades: new Set(),
+      });
+    }
+    cuadrantes.get(key).actividades.add(actividadId);
 
     if (!agentes.has(agenteId)) {
       agentes.set(agenteId, {
@@ -57,6 +72,8 @@ function buildReport({ periodo, semanas, actividades, counts }) {
     const row = agentes.get(agenteId);
     row[`a${actividadId}_s${semana}`] =
       Number(row[`a${actividadId}_s${semana}`] || 0) + Number(count.dias_distintos || 0);
+    const field = `${key}_a${actividadId}_s${semana}`;
+    row[field] = Number(row[field] || 0) + Number(count.dias_distintos || 0);
   });
 
   const rows = Array.from(agentes.values()).map((row) => {
@@ -75,6 +92,16 @@ function buildReport({ periodo, semanas, actividades, counts }) {
     row.total_calculado = totalGeneral;
     row.total_ajuste = 0;
     row.total_final = totalGeneral;
+    cuadrantes.forEach((cuadrante) => {
+      cuadrante.actividades.forEach((actividadId) => {
+        const prefix = `${cuadrante.key}_a${actividadId}`;
+        const total = (semanas || []).reduce((sum, semana) =>
+          sum + Number(row[`${prefix}_s${semana.num_semana}`] || 0), 0);
+        row[`${prefix}_total`] = total;
+        row[`${prefix}_ajuste`] = 0;
+        row[`${prefix}_final`] = total;
+      });
+    });
     return row;
   }).filter((row) => row.total_calculado !== 0);
 
@@ -91,11 +118,20 @@ function buildReport({ periodo, semanas, actividades, counts }) {
     periodo,
     semanas: semanas || [],
     actividades: actividadesConTotal,
+    cuadrantes: Array.from(cuadrantes.values())
+      .sort((a, b) => a.anio - b.anio || a.mes - b.mes || String(a.key).localeCompare(String(b.key)))
+      .map((cuadrante) => ({
+        ...cuadrante,
+        actividades: actividadesConTotal.filter((activity) =>
+          cuadrante.actividades.has(Number(activity.id_actividad)) &&
+          rows.some((row) => Number(row[`${cuadrante.key}_a${activity.id_actividad}_total`] || 0) !== 0)),
+      }))
+      .filter((cuadrante) => cuadrante.actividades.length),
     rows,
   };
 }
 
-exports.getContexto = async () => {
+exports.getContexto = async (arsUnidadId) => {
   const columnasRes = await db.query(
     `SELECT column_name
        FROM information_schema.columns
@@ -141,7 +177,22 @@ exports.getContexto = async () => {
     Number(a.id_grupo) - Number(b.id_grupo)
   );
 
-  return { grupos };
+  const ultimoRes = await db.query(
+    `SELECT cp.id, cp.nombre, cp.fecha_inicio::text AS fecha_inicio,
+            cp.fecha_fin::text AS fecha_fin
+       FROM (SELECT DISTINCT anio, mes FROM asignaciones WHERE ars_unidad_id = $1
+             ORDER BY anio DESC, mes DESC LIMIT 1) periodos
+       LEFT JOIN LATERAL (
+         SELECT id, nombre, fecha_inicio, fecha_fin
+           FROM cuadrantes_planificacion
+          WHERE ars_unidad_id = $1 AND anio_referencia = periodos.anio
+            AND mes_referencia = periodos.mes AND estado <> 'archivado'
+          ORDER BY updated_at DESC NULLS LAST, id DESC
+          LIMIT 1
+       ) cp ON true`,
+    [arsUnidadId]
+  );
+  return { grupos, ultimo_cuadrante: ultimoRes.rows[0]?.id ? ultimoRes.rows[0] : null };
 }
 
 exports.getActividadesGrupo = async (grupoIds) => {
@@ -198,12 +249,22 @@ exports.getInforme = async ({ arsUnidadId, fechaInicio, fechaFin, soloPernoctas 
             TRIM(CONCAT_WS(' ', ag.apellido_1, ag.apellido_2, ag.nombre)) AS nombre,
             COALESCE(e.descripcion, '') AS empleo,
             COALESCE(p.descripcion, '') AS peloton,
+            asig.anio, asig.mes,
+            cp.id AS cuadrante_id, cp.nombre AS cuadrante_nombre,
             s.actividad_id,
             ((date_trunc('week', asig.fecha)::date - date_trunc('week', $3::date)::date) / 7 + 1)::int AS num_semana,
             COUNT(DISTINCT asig.fecha)::int AS dias_distintos
        FROM asignaciones asig
        JOIN asignaciones_servicios s ON s.asignacion_id = asig.id
        JOIN agentes ag ON ag.id = asig.agente_id
+       LEFT JOIN LATERAL (
+         SELECT id, nombre FROM cuadrantes_planificacion
+          WHERE ars_unidad_id = asig.ars_unidad_id
+            AND anio_referencia = asig.anio AND mes_referencia = asig.mes
+            AND estado <> 'archivado'
+          ORDER BY updated_at DESC NULLS LAST, id DESC
+          LIMIT 1
+       ) cp ON true
        LEFT JOIN agentes_empleo e ON e.id_empleo = ag.empleo_id
        LEFT JOIN agentes_peloton p ON p.id_peloton = ag.peloton_id
       WHERE asig.ars_unidad_id = $1
@@ -214,7 +275,7 @@ exports.getInforme = async ({ arsUnidadId, fechaInicio, fechaFin, soloPernoctas 
         AND ag.fecha_baja IS NULL
         AND COALESCE(ag.situacion_id, '') <> 'REBASE'
       GROUP BY ag.id, ag.tip, ag.apellido_1, ag.apellido_2, ag.nombre,
-               e.descripcion, p.descripcion, s.actividad_id, num_semana
+               e.descripcion, p.descripcion, asig.anio, asig.mes, cp.id, cp.nombre, s.actividad_id, num_semana
       ORDER BY ag.apellido_1, ag.apellido_2, ag.nombre, s.actividad_id, num_semana`,
     [arsUnidadId, selectedIds, fechaInicio, fechaFin, soloPernoctas]
   );

@@ -1564,6 +1564,7 @@
     table: null,
     report: null,
     initialized: false,
+    contextRequest: 0,
     activitiesRequest: 0,
     reportRequest: 0,
   };
@@ -1667,9 +1668,25 @@
   async function cargarContextoAA() {
     const grupoSelect = elAA('aaGrupo');
     if (!grupoSelect) return;
+    const requestId = ++stateAA.contextRequest;
     grupoSelect.innerHTML = '<option value="">Cargando…</option>';
-    const data = await aaJson('/api/asignaciones/informe-agentes-actividades/contexto');
+    let data;
+    try {
+      data = await aaJson('/api/asignaciones/informe-agentes-actividades/contexto');
+    } catch (err) {
+      if (requestId === stateAA.contextRequest) throw err;
+      return;
+    }
+    if (requestId !== stateAA.contextRequest) return;
     const grupos = Array.isArray(data.grupos) ? data.grupos : [];
+    const inicio = elAA('aaFechaInicio');
+    const fin = elAA('aaFechaFin');
+    if (data.ultimo_cuadrante) {
+      if (inicio && !inicio.value) inicio.value = data.ultimo_cuadrante.fecha_inicio;
+      if (fin && !fin.value) fin.value = data.ultimo_cuadrante.fecha_fin;
+    } else {
+      aaError('No se encontró un cuadrante para el último periodo definitivo. Introduce las fechas manualmente.');
+    }
     grupoSelect.innerHTML = grupos.map((group) => {
         const depth = Math.max(0, Math.min(5, Number(group.profundidad || group.nivel || 1) - 1));
         const option = document.createElement('option');
@@ -1684,6 +1701,28 @@
     })));
     stateAA.initialized = true;
   }
+
+  app.resetInformeAgentesActividades = function resetInformeAgentesActividades() {
+    stateAA.initialized = false;
+    stateAA.contextRequest += 1;
+    stateAA.activitiesRequest += 1;
+    ['aaFechaInicio', 'aaFechaFin'].forEach((id) => {
+      const input = elAA(id);
+      if (input) input.value = '';
+    });
+    ['aaGrupo', 'aaActividades'].forEach((id) => {
+      const select = elAA(id);
+      if (select) select.innerHTML = '';
+      renderAAChecklist(id, []);
+    });
+    const toggle = elAA('aaActividadesToggle');
+    if (toggle) toggle.disabled = false;
+    resetAAResult();
+    aaError(null);
+    if (elAA('informesAgentesActividades')?.classList.contains('show')) {
+      cargarContextoAA().catch((err) => aaError(err.message));
+    }
+  };
 
   async function cargarActividadesAA() {
     const grupoIds = selectedIdsAA('aaGrupo');
@@ -1774,36 +1813,22 @@
         ],
       },
     ];
-    (report.actividades || []).forEach((activity) => {
+    (report.cuadrantes || []).forEach((cuadrante) => {
+      const activityGroups = [];
+      (cuadrante.actividades || []).forEach((activity) => {
       const activityId = Number(activity.id_actividad);
-      const children = (report.semanas || [])
-        .filter((week) => {
-          const field = `a${activityId}_s${week.num_semana}`;
-          const total = (report.rows || []).reduce(
-            (sum, row) => sum + Number(row[field] || 0),
-            0
-          );
-          return total !== 0;
-        })
-        .map((week) => ({
-          title: `Semana ${week.num_semana}`,
-          field: `a${activityId}_s${week.num_semana}`,
-          hozAlign: 'center',
-          width: 75,
-          bottomCalc: 'sum',
-          headerTooltip: `${formatFechaIso(week.fecha_inicio)} a ${formatFechaIso(week.fecha_fin)}`,
-        }));
-      children.push(
+      const prefix = `${cuadrante.key}_a${activityId}`;
+      const children = [
         {
           title: 'Total calculado',
-          field: `a${activityId}_total`,
+          field: `${prefix}_total`,
           hozAlign: 'center',
           width: 85,
           bottomCalc: 'sum',
         },
         {
           title: 'Ajuste',
-          field: `a${activityId}_ajuste`,
+          field: `${prefix}_ajuste`,
           hozAlign: 'center',
           width: 70,
           editor: 'number',
@@ -1815,17 +1840,18 @@
             const data = row.getData();
             const adjustment = Number(cell.getValue());
             const safeAdjustment = Number.isInteger(adjustment) ? adjustment : 0;
-            if (!Number.isInteger(adjustment)) row.update({ [`a${activityId}_ajuste`]: 0 });
+            if (!Number.isInteger(adjustment)) row.update({ [`${prefix}_ajuste`]: 0 });
             const updates = {
-              [`a${activityId}_final`]:
-                Number(data[`a${activityId}_total`] || 0) + safeAdjustment,
+              [`${prefix}_final`]:
+                Number(data[`${prefix}_total`] || 0) + safeAdjustment,
             };
-            updates.total_ajuste = (report.actividades || []).reduce(
-              (sum, item) => sum + Number(
-                Number(item.id_actividad) === activityId
+            updates.total_ajuste = (report.cuadrantes || []).reduce(
+              (sum, group) => sum + (group.actividades || []).reduce(
+                (activitySum, item) => activitySum + Number(
+                `${group.key}_a${Number(item.id_actividad)}` === prefix
                   ? safeAdjustment
-                  : data[`a${Number(item.id_actividad)}_ajuste`] || 0
-              ),
+                  : data[`${group.key}_a${Number(item.id_actividad)}_ajuste`] || 0
+              ), 0),
               0
             );
             updates.total_final = Number(data.total_calculado || 0) + updates.total_ajuste;
@@ -1836,21 +1862,23 @@
         },
         {
           title: 'Total final',
-          field: `a${activityId}_final`,
+          field: `${prefix}_final`,
           hozAlign: 'center',
           width: 75,
           formatter(cell) {
             const data = cell.getRow().getData();
-            return Number(data[`a${activityId}_total`] || 0) +
-              Number(data[`a${activityId}_ajuste`] || 0);
+            return Number(data[`${prefix}_total`] || 0) +
+              Number(data[`${prefix}_ajuste`] || 0);
           },
           bottomCalc: 'sum',
         }
-      );
-      columns.push({
-        title: `${activity.actividad} · ${activity.nombre}`,
+      ];
+      activityGroups.push({
+        title: app.escapeHtml(`${activity.actividad} · ${activity.nombre}`),
         columns: children,
       });
+      });
+      columns.push({ title: app.escapeHtml(cuadrante.nombre), columns: activityGroups });
     });
     return columns;
   }
@@ -1924,11 +1952,13 @@
       const rows = stateAA.table.getData();
       const ajustes = {};
       rows.forEach((row) => {
-        (stateAA.report.actividades || []).forEach((activity) => {
+        (stateAA.report.cuadrantes || []).forEach((cuadrante) => {
+          (cuadrante.actividades || []).forEach((activity) => {
           const activityId = Number(activity.id_actividad);
-          ajustes[`${row.agente_id}:${activityId}`] = Number(
-            row[`a${activityId}_ajuste`] || 0
+          ajustes[`${row.agente_id}:${cuadrante.key}:${activityId}`] = Number(
+            row[`${cuadrante.key}_a${activityId}_ajuste`] || 0
           );
+          });
         });
       });
       const response = await fetch('/api/asignaciones/informe-agentes-actividades/excel', {

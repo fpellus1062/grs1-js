@@ -1875,6 +1875,8 @@
           'btnAsigDeleteBorrador',
           'btnConfirmDeleteBorrador',
           'btnAsigBulk',
+          'btnAsigImportar',
+          'btnRunAsigImportar',
           'btnSaveAsigBulk',
           'btnAsigDelete',
           'btnRunAsigDelete',
@@ -1891,6 +1893,74 @@
       let reloadBtn = document.getElementById('btnReloadAsignaciones');
       ensureAsignacionesDevengosPolling();
       applyConsultaReadOnlyUi();
+      let importarBtn = document.getElementById('btnAsigImportar');
+      let importarModal = document.getElementById('asigImportarModal');
+      let importarFichero = document.getElementById('asigImportarFichero');
+      let importarErrores = document.getElementById('asigImportarErrores');
+      let runImportar = document.getElementById('btnRunAsigImportar');
+      if (importarBtn && importarModal && importarFichero && importarErrores && runImportar &&
+          importarBtn.dataset.bound !== '1') {
+        importarBtn.dataset.bound = '1';
+        importarBtn.addEventListener('click', function () {
+          if (guardReadOnlyAction()) return;
+          if (!_.getSelectedBorradorId() || !app.asignacionesState.cuadranteSeleccionado) {
+            _.showAlert('Seleccione un cuadrante y un borrador', 'warning');
+            return;
+          }
+          importarFichero.value = '';
+          importarErrores.textContent = '';
+          importarErrores.classList.add('d-none');
+          bootstrap.Modal.getOrCreateInstance(importarModal).show();
+        });
+        runImportar.addEventListener('click', async function () {
+          if (guardReadOnlyAction()) return;
+          let fichero = importarFichero.files && importarFichero.files[0];
+          let cuadrante = app.asignacionesState.cuadranteSeleccionado;
+          let borradorId = _.getSelectedBorradorId();
+          if (!fichero || !cuadrante || !borradorId) {
+            importarErrores.textContent = 'Seleccione un fichero CSV, un cuadrante y un borrador.';
+            importarErrores.classList.remove('d-none');
+            return;
+          }
+          let form = new FormData();
+          form.append('fichero', fichero);
+          form.append('cuadrante_id', String(cuadrante.id));
+          form.append('borrador_id', String(borradorId));
+          runImportar.disabled = true;
+          importarErrores.classList.add('d-none');
+          try {
+            let response = await fetch('/api/asignaciones/importar-csv', {
+              method: 'POST',
+              headers: _.headers(),
+              body: form,
+            });
+            let result = await response.json();
+            if (!response.ok || !result.ok) {
+              let errores = result.details && Array.isArray(result.details.errores)
+                ? result.details.errores.map(function (item) {
+                    return 'Fila ' + item.fila + ': ' + item.error;
+                  }).join('\n')
+                : '';
+              throw new Error((result.message || 'No se pudo importar el fichero') +
+                (errores ? '\n' + errores : ''));
+            }
+            if (typeof app.applyAsignacionesDevengosPendingState === 'function') {
+              app.applyAsignacionesDevengosPendingState(result, borradorId);
+            }
+            bootstrap.Modal.getOrCreateInstance(importarModal).hide();
+            await app.loadAsignacionesCuadrante();
+            _.showAlert(
+              'Importación completada: ' + result.creadas + ' nuevas y ' + result.editadas + ' editadas.',
+              'success'
+            );
+          } catch (error) {
+            importarErrores.textContent = error.message || 'Error al importar el fichero';
+            importarErrores.classList.remove('d-none');
+          } finally {
+            runImportar.disabled = false;
+          }
+        });
+      }
       if (reloadBtn && reloadBtn.dataset.bound !== '1') {
         reloadBtn.dataset.bound = '1';
         reloadBtn.addEventListener('click', async function () {

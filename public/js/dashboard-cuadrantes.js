@@ -939,6 +939,7 @@
       'btnAsigNuevoBorrador',
       'btnAsigDeleteBorrador',
       'btnAsigBulk',
+      'btnAsigImportar',
       'btnAsigDelete',
       'btnAsigCopy',
       'btnAsigHistorial',

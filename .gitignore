@@ -34,3 +34,9 @@ qnap/
 .github/instructions/postman-http-request-pre-request.instructions.md
 .github/prompts/reutilizar-helpers-estilo-notion.prompt.md
 .github/skills/reutilizar-helpers-estilo-notion/SKILL.md
+!docs/
+docs/*
+!docs/MANUAL_USUARIO.md
+!docs/helps/
+docs/helps/*
+!docs/helps/MANUAL_USUARIO.odt

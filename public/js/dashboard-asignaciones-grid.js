@@ -1100,6 +1100,28 @@
     };
   }
 
+  function countPernoctas(data, anio, mes) {
+    let dayKeys = new Set(getPlanningDaysSafe(anio, mes).map(function (day) {
+      return day.key;
+    }));
+    let isBorrador = !!(
+      data.control &&
+      data.control.borrador_id &&
+      data.control.estado !== 'sin_borrador'
+    );
+    let rows = isBorrador ? data.borrador || [] : data.definitivo || [];
+    let celdas = new Set();
+    rows.forEach(function (row) {
+      let fecha = row.fecha ? String(row.fecha).slice(0, 10) : '';
+      let agenteId = _.normalizeAgenteId(row.agente_id);
+      if (agenteId && dayKeys.has(fecha) &&
+          Number(row.turno_id) === _.ASIG_TURNO_PERNOCTA_ID) {
+        celdas.add(String(agenteId) + '|' + fecha);
+      }
+    });
+    return celdas.size;
+  }
+
   // ── Resumen meta ────────────────────────────────────────────────
 
   function buildServiciosPorNivel(data, anio, mes) {
@@ -1263,7 +1285,7 @@
       renderSimpleCard('Filtrados', agentesFiltrados) +
       renderSimpleCard('C. Completo', safe(extra.agentesConCuadranteCompleto)) +
       serviciosCard +
-      renderSimpleCard('Empleos', safe(meta && meta.empleos && meta.empleos.length)) +
+      renderSimpleCard('Pernoctas', safe(extra.pernoctas)) +
       renderSimpleCard('Pelotones', safe(meta && meta.pelotones && meta.pelotones.length)) +
       renderSimpleCard('Situaciones', safe(meta && meta.situaciones && meta.situaciones.length));
   }
@@ -1274,6 +1296,7 @@
       agentesConCuadranteCompleto: 0,
       turnosAplicados: 0,
       serviciosAplicados: 0,
+      pernoctas: 0,
       agentesMarcados: (app.asignacionesState.selectedAgenteIdsVista || [])
         .length,
       agentesFiltrados: countAgentesFiltrados(),
@@ -1295,6 +1318,11 @@
       );
       extras.turnosAplicados = applied.turnosAplicados;
       extras.serviciosAplicados = applied.serviciosAplicados;
+      extras.pernoctas = countPernoctas(
+        app.asignacionesState.cuadrante,
+        app.asignacionesState.anio,
+        app.asignacionesState.mes
+      );
       extras.serviciosPorNivel = buildServiciosPorNivel(
         app.asignacionesState.cuadrante,
         app.asignacionesState.anio,

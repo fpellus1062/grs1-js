@@ -55,25 +55,6 @@
 
       <!-- Acciones al extremo derecho -->
       <div class="ms-auto d-flex gap-1 flex-shrink-0">
-        <!-- Exportación en dropdown (ids conservados para handlers JS) -->
-        <div class="dropdown" id="asigExportDropdown">
-          <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown"
-            aria-label="Exportar" aria-expanded="false" title="Exportar">
-            <i class="bi bi-download"></i>
-          </button>
-          <ul class="dropdown-menu dropdown-menu-end">
-            <li>
-              <button class="dropdown-item" id="btnExportExcelAsig" type="button">
-                <i class="bi bi-file-earmark-excel me-2"></i>Excel
-              </button>
-            </li>
-            <li>
-              <button class="dropdown-item" id="btnExportPdfAsig" type="button">
-                <i class="bi bi-file-earmark-pdf me-2"></i>PDF
-              </button>
-            </li>
-          </ul>
-        </div>
         <button class="btn btn-outline-primary btn-sm" id="btnAsigBulk" data-permiso="asignaciones:crear" type="button"
           title="Asignación masiva">
           <i class="bi bi-grid-3x3-gap"></i>
@@ -107,6 +88,51 @@
           </ul>
         </div>
 
+        <div class="modal fade" id="asigImportarModal" tabindex="-1" aria-labelledby="asigImportarModalLabel" aria-hidden="true">
+          <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+              <div class="modal-header">
+                <h5 class="modal-title" id="asigImportarModalLabel">Importar asignaciones</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+              </div>
+              <div class="modal-body">
+                <p class="small">CSV UTF-8 separado por punto y coma: TIP;fecha;actividad;pernocta. Fecha DD/MM/AAAA y pernocta Sí o No. La cabecera es opcional.</p>
+                <p class="small text-warning-emphasis">Las actividades de las celdas existentes se sustituirán. Si hay errores no se guardará ninguna fila.</p>
+                <label for="asigImportarFichero" class="form-label">Fichero CSV</label>
+                <input id="asigImportarFichero" type="file" class="form-control" accept=".csv,text/csv" />
+                <div id="asigImportarErrores" class="alert alert-danger mt-2 d-none" role="alert" style="white-space:pre-wrap;max-height:14rem;overflow:auto"></div>
+              </div>
+              <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="btnRunAsigImportar">Importar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Exportación en dropdown (ids conservados para handlers JS) -->
+        <div class="dropdown" id="asigExportDropdown">
+          <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown"
+            aria-label="Exportar" aria-expanded="false" title="Exportar">
+            <i class="bi bi-download"></i>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li>
+              <button class="dropdown-item" id="btnExportExcelAsig" type="button">
+                <i class="bi bi-file-earmark-excel me-2"></i>Excel
+              </button>
+            </li>
+            <li>
+              <button class="dropdown-item" id="btnExportPdfAsig" type="button">
+                <i class="bi bi-file-earmark-pdf me-2"></i>PDF
+              </button>
+            </li>
+          </ul>
+        </div>
+        <button class="btn btn-outline-primary btn-sm" id="btnAsigImportar" data-permiso="asignaciones:crear"
+          type="button" title="Importar asignaciones CSV" aria-label="Importar asignaciones CSV">
+          <i class="bi bi-upload"></i>
+        </button>
         <button class="btn btn-outline-warning btn-sm" id="btnAsigConsolidarDevengos" data-permiso="asignaciones:crear"
           type="button" title="Consolidar devengos (recalcular)">
           <i class="bi bi-lightning-charge"></i>

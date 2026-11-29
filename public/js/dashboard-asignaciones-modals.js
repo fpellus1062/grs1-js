@@ -51,19 +51,17 @@
     let fecha = String(asignacion.fecha).slice(0, 10);
 
     if (cuadrante.borrador) {
-      let idx = -1;
+      let found = false;
       for (let i = 0; i < cuadrante.borrador.length; i++) {
         if (
           Number(cuadrante.borrador[i].agente_id) === agenteId &&
           String(cuadrante.borrador[i].fecha).slice(0, 10) === fecha
         ) {
-          idx = i;
-          break;
+          cuadrante.borrador[i] = asignacion;
+          found = true;
         }
       }
-      if (idx >= 0) {
-        cuadrante.borrador[idx] = asignacion;
-      } else {
+      if (!found) {
         cuadrante.borrador.push(asignacion);
       }
     }
@@ -89,6 +87,9 @@
     let agenteId = Number(asignacion.agente_id);
     let fecha = String(asignacion.fecha).slice(0, 10);
     updateStateFromUpsert(asignacion);
+    if (typeof _.refreshMetaResumenFromState === 'function') {
+      _.refreshMetaResumenFromState();
+    }
 
     if (!_.tabulator) return;
     let rows = _.tabulator.getRows();
@@ -911,4 +912,5 @@
   _.fillActividadesOptions = fillActividadesOptions;
   _.getTurnoAsignacion = getTurnoAsignacion;
   _.configurarPernoctas = configurarPernoctas;
+  _.ASIG_TURNO_PERNOCTA_ID = ASIG_TURNO_PERNOCTA_ID;
 })();

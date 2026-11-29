@@ -221,7 +221,7 @@
       </span>
       <span id="dashDatePresetWrap" class="btn-group btn-group-sm dash-range-presets" role="group"
         aria-label="Presets de rango">
-        <button type="button" class="btn btn-outline-secondary" data-preset="today">Hoy</button>
+        <button type="button" class="btn btn-outline-secondary" data-preset="today">1 día</button>
         <button type="button" class="btn btn-outline-secondary" data-preset="7d">7d</button>
         <button type="button" class="btn btn-outline-secondary" data-preset="all">Todo</button>
       </span>
@@ -350,32 +350,21 @@
     </div>
   </div>
 
-  <!-- ── Fila 3: Distribuciones auxiliares ───────────────────────────────────── -->
+  <!-- ── Fila 3: Pernoctas por cuadrante ───────────────────────────────────── -->
   <div class="row g-3">
-    <div class="col-12 col-md-6">
+    <div class="col-12">
       <div class="card border-0 shadow-sm h-100">
-        <div class="card-header bg-white border-bottom py-2 px-3">
-          <span class="fw-semibold small">
-            <i class="bi bi-briefcase-fill me-1 dash-icon-orange"></i>
-            Agentes por empleo
+        <div class="card-header bg-white border-bottom py-2 px-3 d-flex align-items-center gap-2 flex-wrap">
+          <span class="fw-semibold small me-auto">
+            <i class="bi bi-moon-stars-fill me-1 dash-icon-blue"></i>
+            Pernoctas por cuadrante
           </span>
+          <span class="dash-chart-context" id="dashPernoctasInfo"
+            title="Una pernocta por agente y fecha. Para cada cuadrante se usa el borrador seleccionado o el canónico; si no existe, el más reciente. El color indica si el periodo tiene un canónico o definitivo."></span>
         </div>
         <div class="card-body p-2 d-flex align-items-center justify-content-center">
-          <div id="chartEmpleo" class="dash-chart-fixed"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="col-12 col-md-6">
-      <div class="card border-0 shadow-sm h-100">
-        <div class="card-header bg-white border-bottom py-2 px-3">
-          <span class="fw-semibold small">
-            <i class="bi bi-people-fill me-1 dash-icon-blue"></i>
-            Agentes por pelotón
-          </span>
-        </div>
-        <div class="card-body p-2 d-flex align-items-center justify-content-center">
-          <div id="chartPeloton" class="dash-chart-fixed"></div>
+          <div id="chartPernoctasPlaceholder" class="text-center text-muted py-4 dash-chart-placeholder">Cargando pernoctas...</div>
+          <div id="chartPernoctas" class="dash-chart-fixed dash-chart-fixed-lg dash-chart-hidden"></div>
         </div>
       </div>
     </div>

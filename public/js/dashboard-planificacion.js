@@ -1103,26 +1103,29 @@
 
       var cals = await apiClient.listCalendariosByArs(arsId);
       var lista = Array.isArray(cals.data) ? cals.data : [];
-      var cal = lista.find(function (c) { return c.activo; });
-      if (!cal) return;
-
-      var festivos = await apiClient.listFestivos(cal.id);
-      var rows = Array.isArray(festivos.data) ? festivos.data : [];
+      var calendariosActivos = lista.filter(function (c) { return c.activo; });
+      if (!calendariosActivos.length) return;
+      var resultados = await Promise.all(calendariosActivos.map(function (cal) {
+        return apiClient.listFestivos(cal.id);
+      }));
       var visible = getVisibleRange();
       var startYear = visible.start.year;
       var endYear = visible.end.year;
 
-      rows.forEach(function (f) {
-        var raw = String(f.fecha).slice(0, 10);
-        var parts = raw.split('-');
-        if (parts.length !== 3) return;
-        if (f.es_recurrente) {
-          for (var yr = startYear; yr <= endYear; yr++) {
-            state.festivosSet.add(yr + '-' + parts[1] + '-' + parts[2]);
+      resultados.forEach(function (festivos) {
+        var rows = Array.isArray(festivos.data) ? festivos.data : [];
+        rows.forEach(function (f) {
+          var raw = String(f.fecha).slice(0, 10);
+          var parts = raw.split('-');
+          if (parts.length !== 3) return;
+          if (f.es_recurrente) {
+            for (var yr = startYear; yr <= endYear; yr++) {
+              state.festivosSet.add(yr + '-' + parts[1] + '-' + parts[2]);
+            }
+          } else {
+            state.festivosSet.add(raw);
           }
-        } else {
-          state.festivosSet.add(raw);
-        }
+        });
       });
     } catch (e) {
       console.warn('[Planif] Error cargando festivos:', e.message);
@@ -2922,6 +2925,7 @@
     if (progressBar) {
       progressBar.style.width = '0%';
       progressBar.setAttribute('aria-valuenow', '0');
+      if (progressBar.parentElement) progressBar.parentElement.style.display = '';
     }
     if (copiadasEl) copiadasEl.textContent = '0';
     if (reemplazosEl) reemplazosEl.textContent = '0';
@@ -2944,6 +2948,10 @@
   }
 
   function marcarBotonTraspasoTerminado(btnConfirm, btnCancel) {
+    var progressBar = getEl('planifTraspasarProgressBar');
+    if (progressBar && progressBar.parentElement) {
+      progressBar.parentElement.style.display = 'none';
+    }
     if (btnConfirm) {
       btnConfirm.textContent = 'Terminado';
       btnConfirm.classList.remove('btn-primary');

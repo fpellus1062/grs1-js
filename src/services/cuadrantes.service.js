@@ -141,7 +141,7 @@ function buildCuadranteFromRange(
   };
 }
 
-async function applyFestivosToCuadrante(cuadrante, arsUnidadId) {
+async function applyFestivosToCuadrante(cuadrante, arsUnidadId, queryable = db) {
   if (
     !cuadrante ||
     !Array.isArray(cuadrante.dias) ||
@@ -167,8 +167,9 @@ async function applyFestivosToCuadrante(cuadrante, arsUnidadId) {
   const fechaInicio = cuadrante.fecha_inicio;
   const fechaFin = cuadrante.fecha_fin;
 
-  const { rows: festivos } = await db.query(
-    `SELECT f.nombre, f.fecha::date AS fecha, f.es_recurrente, c.color
+  const { rows: festivos } = await queryable.query(
+    `SELECT f.id, f.nombre, f.fecha::date AS fecha, f.es_recurrente,
+            c.id AS calendario_id, c.ambito, c.color
      FROM festivos f
      JOIN calendarios c ON c.id = f.calendario_id
      WHERE c.ars_unidad_id = $1
@@ -176,7 +177,15 @@ async function applyFestivosToCuadrante(cuadrante, arsUnidadId) {
        AND (
          (NOT f.es_recurrente AND f.fecha BETWEEN $2::date AND $3::date)
          OR f.es_recurrente
-       )`,
+       )
+     ORDER BY CASE c.ambito
+       WHEN 'PERSONALIZADO' THEN 1
+       WHEN 'LOCAL' THEN 2
+       WHEN 'PROVINCIAL' THEN 3
+       WHEN 'AUTONOMICO' THEN 4
+       WHEN 'NACIONAL' THEN 5
+       ELSE 6
+     END, c.id, f.id`,
     [arsUnidadId, fechaInicio, fechaFin]
   );
 
@@ -190,14 +199,16 @@ async function applyFestivosToCuadrante(cuadrante, arsUnidadId) {
     if (f.es_recurrente) {
       const dt = DateTime.fromISO(fechaIso, { zone: 'UTC' });
       if (!dt.isValid) return;
-      recurrentByMd.set(`${dt.month}-${dt.day}`, {
-        nombre: f.nombre,
-        color: f.color,
-      });
+      const key = `${dt.month}-${dt.day}`;
+      if (!recurrentByMd.has(key)) {
+        recurrentByMd.set(key, { nombre: f.nombre, color: f.color });
+      }
       return;
     }
 
-    exactByDate.set(fechaIso, { nombre: f.nombre, color: f.color });
+    if (!exactByDate.has(fechaIso)) {
+      exactByDate.set(fechaIso, { nombre: f.nombre, color: f.color });
+    }
   });
 
   cuadrante.dias = cuadrante.dias.map((d) => {
@@ -219,6 +230,30 @@ async function applyFestivosToCuadrante(cuadrante, arsUnidadId) {
   });
 
   return cuadrante;
+}
+
+async function insertCuadranteDias(client, cuadranteId, cuadrante, arsUnidadId) {
+  await applyFestivosToCuadrante(cuadrante, arsUnidadId, client);
+  if (!cuadrante.dias.length) return;
+
+  await client.query(
+    `INSERT INTO cuadrantes_planificacion_dias
+       (cuadrante_id, fecha, num_semana, dia_semana, es_del_mes_ref,
+        es_festivo, nombre_festivo, color_festivo)
+     SELECT $1, unnest($2::date[]), unnest($3::smallint[]),
+            unnest($4::smallint[]), unnest($5::boolean[]),
+            unnest($6::boolean[]), unnest($7::text[]), unnest($8::text[])`,
+    [
+      cuadranteId,
+      cuadrante.dias.map((d) => d.fecha),
+      cuadrante.dias.map((d) => d.num_semana),
+      cuadrante.dias.map((d) => d.dia_semana),
+      cuadrante.dias.map((d) => d.es_del_mes_ref),
+      cuadrante.dias.map((d) => d.es_festivo),
+      cuadrante.dias.map((d) => d.nombre_festivo),
+      cuadrante.dias.map((d) => d.es_festivo ? d.color_festivo : '#ef9a9a'),
+    ]
+  );
 }
 
 // ── Listar cuadrantes ────────────────────────────────────────
@@ -347,39 +382,7 @@ exports.create = (data, user, arsUnidadId) => {
       ]
     );
 
-    // Insertar días con unnest (1 query, no loop)
-    if (cuadrante.dias.length) {
-      await client.query(
-        `INSERT INTO cuadrantes_planificacion_dias
-           (cuadrante_id, fecha, num_semana, dia_semana, es_del_mes_ref)
-         SELECT $1, unnest($2::date[]), unnest($3::smallint[]),
-                unnest($4::smallint[]), unnest($5::boolean[])`,
-        [
-          row.id,
-          cuadrante.dias.map((d) => d.fecha),
-          cuadrante.dias.map((d) => d.num_semana),
-          cuadrante.dias.map((d) => d.dia_semana),
-          cuadrante.dias.map((d) => d.es_del_mes_ref),
-        ]
-      );
-    }
-
-    // Aplicar festivos del calendario de la ARS
-    await client.query(
-      `UPDATE cuadrantes_planificacion_dias d
-       SET es_festivo = true, nombre_festivo = f.nombre, color_festivo = c.color
-       FROM festivos f
-       JOIN calendarios c ON c.id = f.calendario_id
-       WHERE d.cuadrante_id = $1
-         AND c.ars_unidad_id = $2
-         AND c.activo = true
-         AND (
-           d.fecha = f.fecha
-           OR (f.es_recurrente AND EXTRACT(MONTH FROM d.fecha) = EXTRACT(MONTH FROM f.fecha)
-               AND EXTRACT(DAY FROM d.fecha) = EXTRACT(DAY FROM f.fecha))
-         )`,
-      [row.id, arsUnidadId]
-    );
+    await insertCuadranteDias(client, row.id, cuadrante, arsUnidadId);
 
     // Leer el cuadrante recién insertado usando el mismo client (dentro del tx)
     const {
@@ -507,37 +510,7 @@ exports.update = (id, data, arsUnidadId) => {
         [id]
       );
 
-      if (estructura.dias.length) {
-        await client.query(
-          `INSERT INTO cuadrantes_planificacion_dias
-             (cuadrante_id, fecha, num_semana, dia_semana, es_del_mes_ref)
-           SELECT $1, unnest($2::date[]), unnest($3::smallint[]),
-                  unnest($4::smallint[]), unnest($5::boolean[])`,
-          [
-            id,
-            estructura.dias.map((d) => d.fecha),
-            estructura.dias.map((d) => d.num_semana),
-            estructura.dias.map((d) => d.dia_semana),
-            estructura.dias.map((d) => d.es_del_mes_ref),
-          ]
-        );
-      }
-
-      await client.query(
-        `UPDATE cuadrantes_planificacion_dias d
-         SET es_festivo = true, nombre_festivo = f.nombre, color_festivo = c.color
-         FROM festivos f
-         JOIN calendarios c ON c.id = f.calendario_id
-         WHERE d.cuadrante_id = $1
-           AND c.ars_unidad_id = $2
-           AND c.activo = true
-           AND (
-             d.fecha = f.fecha
-             OR (f.es_recurrente AND EXTRACT(MONTH FROM d.fecha) = EXTRACT(MONTH FROM f.fecha)
-                 AND EXTRACT(DAY FROM d.fecha) = EXTRACT(DAY FROM f.fecha))
-           )`,
-        [id, arsUnidadId]
-      );
+      await insertCuadranteDias(client, id, estructura, arsUnidadId);
     }
 
     const { rows: dias } = await client.query(

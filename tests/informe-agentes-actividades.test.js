@@ -75,7 +75,7 @@ test('genera semanas naturales recortadas en los extremos y al cambiar de año',
   assert.throws(() => buildWeeks('2026-03-02', '2026-03-01'), /fechas.*válidas/);
 });
 
-test('consulta por fechas y aplica el filtro de pernoctas sin depender de cuadrantes', async (t) => {
+test('consulta por fechas y agrupa cada asignación por cuadrante vigente', async (t) => {
   const query = t.mock.method(db, 'query', async (sql, params) => {
     if (sql.includes('WITH RECURSIVE')) {
       assert.deepEqual(params, [[1, 2]]);
@@ -86,12 +86,15 @@ test('consulta por fechas y aplica el filtro de pernoctas sin depender de cuadra
     }
     assert.match(sql, /asig\.fecha BETWEEN \$3::date AND \$4::date/);
     assert.match(sql, /NOT \$5::boolean OR asig\.turno_id = 99999/);
-    assert.doesNotMatch(sql, /cuadrantes_planificacion/);
+    assert.match(sql, /LEFT JOIN LATERAL/);
+    assert.match(sql, /anio_referencia = asig\.anio AND mes_referencia = asig\.mes/);
+    assert.match(sql, /ORDER BY updated_at DESC NULLS LAST, id DESC/);
     assert.deepEqual(params, ['GRS1', [21, 22], '2026-12-30', '2027-01-05', true]);
     return {
       rows: [
-        { agente_id: 3, peloton: 'Primer pelotón', actividad_id: 21, num_semana: 2, dias_distintos: 1 },
-        { agente_id: 3, peloton: 'Primer pelotón', actividad_id: 22, num_semana: 1, dias_distintos: 2 },
+        { agente_id: 3, peloton: 'Primer pelotón', anio: 2027, mes: 1, cuadrante_id: 2, cuadrante_nombre: 'Enero', actividad_id: 21, num_semana: 2, dias_distintos: 1 },
+        { agente_id: 3, peloton: 'Primer pelotón', anio: 2026, mes: 12, cuadrante_id: 1, cuadrante_nombre: 'Diciembre', actividad_id: 22, num_semana: 1, dias_distintos: 2 },
+        { agente_id: 3, peloton: 'Primer pelotón', anio: 2026, mes: 12, cuadrante_id: 1, cuadrante_nombre: 'Diciembre', actividad_id: 21, num_semana: 1, dias_distintos: 1 },
       ],
     };
   });
@@ -110,9 +113,141 @@ test('consulta por fechas y aplica el filtro de pernoctas sin depender de cuadra
     solo_pernoctas: true,
   });
   assert.equal(report.rows[0].peloton, 'Primer pelotón');
-  assert.equal(report.rows[0].a21_s1, 0);
+  assert.equal(report.rows[0].a21_s1, 1);
   assert.equal(report.rows[0].a21_s2, 1);
   assert.equal(report.rows[0].a22_s1, 2);
+  assert.deepEqual(report.cuadrantes.map((item) => item.nombre), ['Diciembre', 'Enero']);
+  assert.equal(report.rows[0].c1_a21_total, 1);
+  assert.equal(report.rows[0].c2_a21_total, 1);
+});
+
+test('mantiene asignaciones del periodo sin cuadrante, incluidas fechas de traspaso', () => {
+  const report = buildReport({
+    periodo: { fecha_inicio: '2027-01-01', fecha_fin: '2027-01-03' },
+    semanas: [{ num_semana: 1 }],
+    actividades: [{ id_actividad: 21, actividad: 'MEL', nombre: 'Melilla' }],
+    counts: [{
+      agente_id: 3, actividad_id: 21, num_semana: 1, dias_distintos: 2,
+      anio: 2026, mes: 12, cuadrante_id: null,
+    }],
+  });
+  assert.equal(report.cuadrantes[0].key, 'p2026_12');
+  assert.equal(report.rows[0].p2026_12_a21_total, 2);
+});
+
+test('el contexto devuelve el cuadrante vigente del último periodo definitivo de la ARS', async (t) => {
+  const query = t.mock.method(db, 'query', async (sql, params) => {
+    if (sql.includes('information_schema.columns')) return { rows: [] };
+    if (sql.includes('FROM grupos_actividad')) return { rows: [] };
+    assert.deepEqual(params, ['GRS1']);
+    assert.match(sql, /ORDER BY anio DESC, mes DESC LIMIT 1/);
+    assert.match(sql, /ORDER BY updated_at DESC NULLS LAST, id DESC/);
+    return { rows: [{ id: 8, nombre: 'Diciembre', fecha_inicio: '2026-11-30', fecha_fin: '2027-01-03' }] };
+  });
+  const result = await informeAgentesActividadesService.getContexto('GRS1');
+  assert.equal(result.ultimo_cuadrante.fecha_inicio, '2026-11-30');
+  assert.equal(query.mock.calls.length, 3);
+});
+
+test('el contexto sin cuadrante vigente devuelve null', async (t) => {
+  t.mock.method(db, 'query', async () => ({ rows: [] }));
+  const result = await informeAgentesActividadesService.getContexto('GRS1');
+  assert.equal(result.ultimo_cuadrante, null);
+});
+
+test('el filtro inicial toma las fechas definitivas sin sobrescribir una fecha editada', async () => {
+  const elements = {
+    aaGrupo: { value: '', innerHTML: '' },
+    aaFechaInicio: { value: '' },
+    aaFechaFin: { value: '2027-01-02' },
+  };
+  const app = { getHeaders: () => ({}), escapeHtml: String };
+  const filename = path.join(__dirname, '..', 'public', 'js', 'dashboard-informes.js');
+  const source = fs.readFileSync(filename, 'utf8').replace(
+    /\}\)\(\);\s*$/,
+    'app.testCargarContextoAA = cargarContextoAA; })();'
+  );
+  vm.runInNewContext(source, {
+    window: { GRS1Dashboard: app },
+    document: { getElementById: (id) => elements[id] || null },
+    fetch: async () => ({ ok: true, json: async () => ({
+      grupos: [],
+      ultimo_cuadrante: { fecha_inicio: '2026-11-30', fecha_fin: '2027-01-03' },
+    }) }),
+  }, { filename });
+  await app.testCargarContextoAA();
+  assert.equal(elements.aaFechaInicio.value, '2026-11-30');
+  assert.equal(elements.aaFechaFin.value, '2027-01-02');
+});
+
+test('al cambiar de ARS se descarta el contexto anterior y se cargan sus fechas', async () => {
+  const elements = {
+    aaGrupo: { value: '', innerHTML: '' },
+    aaActividades: { innerHTML: '' },
+    aaFechaInicio: { value: '' },
+    aaFechaFin: { value: '' },
+    informesAgentesActividades: { classList: { contains: () => true } },
+  };
+  const requests = [];
+  const app = { getHeaders: () => ({}), escapeHtml: String };
+  const filename = path.join(__dirname, '..', 'public', 'js', 'dashboard-informes.js');
+  const source = fs.readFileSync(filename, 'utf8').replace(
+    /\}\)\(\);\s*$/,
+    'app.testCargarContextoAA = cargarContextoAA; })();'
+  );
+  vm.runInNewContext(source, {
+    window: { GRS1Dashboard: app },
+    document: { getElementById: (id) => elements[id] || null },
+    fetch: () => new Promise((resolve) => requests.push(resolve)),
+  }, { filename });
+  const oldRequest = app.testCargarContextoAA();
+  app.resetInformeAgentesActividades();
+  requests[1]({ ok: true, json: async () => ({
+    grupos: [], ultimo_cuadrante: { fecha_inicio: '2027-02-01', fecha_fin: '2027-02-28' },
+  }) });
+  await new Promise(setImmediate);
+  requests[0]({ ok: true, json: async () => ({
+    grupos: [], ultimo_cuadrante: { fecha_inicio: '2026-01-01', fecha_fin: '2026-01-31' },
+  }) });
+  await oldRequest;
+  assert.equal(elements.aaFechaInicio.value, '2027-02-01');
+  assert.equal(elements.aaFechaFin.value, '2027-02-28');
+});
+
+test('las cabeceras agrupan por cuadrante y calculan ajustes independientes', () => {
+  const app = { escapeHtml: String };
+  const filename = path.join(__dirname, '..', 'public', 'js', 'dashboard-informes.js');
+  const source = fs.readFileSync(filename, 'utf8').replace(
+    /\}\)\(\);\s*$/,
+    'app.testColumnsAA = buildColumnsAA; })();'
+  );
+  vm.runInNewContext(source, { window: { GRS1Dashboard: app } }, { filename });
+  const activity = { id_actividad: 21, actividad: 'AC', nombre: 'Actividad' };
+  const report = {
+    cuadrantes: [
+      { key: 'c1', nombre: 'Diciembre', actividades: [activity] },
+      { key: 'c2', nombre: 'Enero', actividades: [activity] },
+    ],
+    semanas: [{ num_semana: 1, fecha_inicio: '2026-12-30', fecha_fin: '2027-01-03' }],
+    rows: [{ c1_a21_s1: 1, c2_a21_s1: 2 }],
+  };
+  const columns = app.testColumnsAA(report);
+  const december = columns.find((column) => column.title === 'Diciembre');
+  const january = columns.find((column) => column.title === 'Enero');
+  assert.equal(december.columns[0].title, 'AC · Actividad');
+  assert.deepEqual(Array.from(january.columns[0].columns, (column) => column.field), [
+    'c2_a21_total', 'c2_a21_ajuste', 'c2_a21_final',
+  ]);
+  assert.deepEqual(Array.from(december.columns[0].columns, (column) => column.field), [
+    'c1_a21_total', 'c1_a21_ajuste', 'c1_a21_final',
+  ]);
+  const adjustment = december.columns[0].columns.find((column) => column.field === 'c1_a21_ajuste');
+  const data = { total_calculado: 3, c1_a21_total: 1, c2_a21_ajuste: 2 };
+  const row = { getData: () => data, update: (values) => Object.assign(data, values) };
+  adjustment.cellEdited({ getRow: () => row, getValue: () => 3 });
+  assert.equal(data.c1_a21_final, 4);
+  assert.equal(data.total_ajuste, 5);
+  assert.equal(data.total_final, 8);
 });
 
 test('el controlador acepta pernoctas sí y no, y rechaza fechas inválidas', async (t) => {
@@ -316,6 +451,12 @@ test('el Excel omite semanas con total de columna cero por actividad', async () 
         { id_actividad: 21, actividad: 'MEL', nombre: 'Melilla' },
         { id_actividad: 22, actividad: 'GRA', nombre: 'Granada' },
       ],
+      cuadrantes: [{
+        key: 'c9', nombre: 'Agosto', actividades: [
+          { id_actividad: 21, actividad: 'MEL', nombre: 'Melilla' },
+          { id_actividad: 22, actividad: 'GRA', nombre: 'Granada' },
+        ],
+      }],
       rows: [
         {
           agente_id: 3,
@@ -333,29 +474,33 @@ test('el Excel omite semanas con total de columna cero por actividad', async () 
           a22_total: 3,
           a22_ajuste: 0,
           a22_final: 3,
+          c9_a21_s1: 2, c9_a21_s2: 0, c9_a21_total: 2,
+          c9_a22_s1: 0, c9_a22_s2: 3, c9_a22_total: 3,
           total_calculado: 5,
           total_ajuste: 0,
           total_final: 5,
         },
       ],
     },
-    { '3:21': 2, '3:22': -1 }
+    { '3:c9:21': 2, '3:c9:22': -1 }
   );
 
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
   const sheet = workbook.getWorksheet('Agentes por actividad');
   assert.equal(sheet.getCell('A5').value, 'Pelotón');
-  assert.equal(sheet.getCell('A7').value, 'Primer pelotón');
+  assert.equal(sheet.getCell('A8').value, 'Primer pelotón');
   assert.match(sheet.getCell('A2').value, /2026-08-03 a 2026-08-16.*Solo Pernoctas/);
-  assert.equal(sheet.getCell('H7').value, 2);
-  assert.equal(sheet.getCell('L7').value, 3);
+  assert.equal(sheet.getCell('H5').value, 'Agosto');
+  assert.equal(sheet.getCell('H6').value, 'MEL - Melilla');
   assert.equal(sheet.getCell('H8').value, 2);
-  assert.equal(sheet.getCell('F7').value, 1);
-  assert.equal(sheet.getCell('G7').value, 6);
-  assert.equal(sheet.getCell('K7').value, 4);
-  assert.equal(sheet.getCell('O7').value, 2);
-  assert.deepEqual(sheet.getRow(6).values.slice(8), [
+  assert.equal(sheet.getCell('L8').value, 3);
+  assert.equal(sheet.getCell('H9').value, 2);
+  assert.equal(sheet.getCell('F8').value, 1);
+  assert.equal(sheet.getCell('G8').value, 6);
+  assert.equal(sheet.getCell('K8').value, 4);
+  assert.equal(sheet.getCell('O8').value, 2);
+  assert.deepEqual(sheet.getRow(7).values.slice(8), [
     'Semana 1\n2026-08-03 a 2026-08-09',
     'Total calculado',
     'Ajuste',
@@ -365,4 +510,33 @@ test('el Excel omite semanas con total de columna cero por actividad', async () 
     'Ajuste',
     'Total final',
   ]);
+});
+
+test('el Excel separa la misma actividad y sus ajustes entre cuadrantes', async () => {
+  let buffer;
+  const activity = { id_actividad: 21, actividad: 'MEL', nombre: 'Melilla' };
+  await informeAgentesActividadesExcelService.exportar(
+    { setHeader() {}, send(value) { buffer = value; } },
+    {
+      periodo: { fecha_inicio: '2026-12-30', fecha_fin: '2027-01-05', solo_pernoctas: true },
+      semanas: [{ num_semana: 1, fecha_inicio: '2026-12-30', fecha_fin: '2027-01-05' }],
+      cuadrantes: [
+        { key: 'c1', nombre: 'Diciembre', actividades: [activity] },
+        { key: 'c2', nombre: 'Enero', actividades: [activity] },
+      ],
+      rows: [{ agente_id: 3, c1_a21_s1: 1, c1_a21_total: 1, c2_a21_s1: 2, c2_a21_total: 2 }],
+    },
+    { '3:c1:21': 3, '3:c2:21': -1 }
+  );
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer);
+  const sheet = workbook.getWorksheet('Agentes por actividad');
+  assert.equal(sheet.getCell('H5').value, 'Diciembre');
+  assert.equal(sheet.getCell('L5').value, 'Enero');
+  assert.equal(sheet.getCell('H6').value, 'MEL - Melilla');
+  assert.equal(sheet.getCell('L6').value, 'MEL - Melilla');
+  assert.equal(sheet.getCell('J8').value, 3);
+  assert.equal(sheet.getCell('N8').value, -1);
+  assert.equal(sheet.getCell('F8').value, 2);
+  assert.equal(sheet.getCell('G8').value, 5);
 });

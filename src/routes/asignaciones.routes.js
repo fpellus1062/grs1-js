@@ -4,6 +4,12 @@ const validate = require('../middlewares/validate.middleware');
 const auth = require('../middlewares/auth.middleware');
 const tenant = require('../middlewares/tenant.middleware');
 const authorize = require('../middlewares/authorize.middleware');
+const multer = require('multer');
+const ApiError = require('../utils/ApiError');
+const uploadAsignaciones = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
 const {
   periodoParamsSchema,
   upsertSchema,
@@ -38,6 +44,11 @@ router.get(
   '/stats/actividades',
   authorize('asignaciones:leer'),
   controller.getActividadesStats
+);
+router.get(
+  '/stats/pernoctas-dashboard',
+  authorize('asignaciones:leer'),
+  controller.getPernoctasDashboard
 );
 router.get(
   '/cuadrante/:anio/:mes',
@@ -160,6 +171,21 @@ router.post(
   authorize('asignaciones:crear'),
   validate(upsertSchema),
   controller.upsert
+);
+router.post(
+  '/importar-csv',
+  authorize('asignaciones:crear'),
+  (req, res, next) => {
+    uploadAsignaciones.single('fichero')(req, res, (error) => {
+      if (error instanceof multer.MulterError) {
+        return next(new ApiError(400, error.code === 'LIMIT_FILE_SIZE'
+          ? 'El fichero CSV no puede superar 5 MB'
+          : `Fichero CSV inválido: ${error.message}`));
+      }
+      return next(error);
+    });
+  },
+  controller.importarCsv
 );
 router.post(
   '/bulk',
