@@ -8,6 +8,7 @@
 
 const db = require('../config/db');
 const { DateTime } = require('luxon');
+const { lockBorradorPeriodo } = require('./asignaciones-borrador-lock');
 
 // ─────────────────────────────────────────────────────────────
 // Helpers internos
@@ -1085,7 +1086,8 @@ async function ensureCuadranteBorradorExists(client, {
         AND anio = $2
         AND mes = $3
         AND estado <> 'archivado'
-      ORDER BY updated_at DESC NULLS LAST, created_at DESC, id DESC
+      ORDER BY (estado IN ('validado', 'modificado')) DESC,
+               updated_at DESC NULLS LAST, created_at DESC, id DESC
       LIMIT 1`,
     [arsId, anio, mes]
   );
@@ -1215,6 +1217,11 @@ exports.traspasarCuadranteChunk = async ({
     const safeOffset = Math.max(0, Number(offset) || 0);
     const safeLimit = Math.max(1, Math.min(2000, Number(limit) || 1000));
 
+    await lockBorradorPeriodo(client, {
+      arsUnidadId: arsId,
+      anio: Number(ctx.cuadrante.anio_referencia),
+      mes: Number(ctx.cuadrante.mes_referencia),
+    });
     const cuadranteBorrador = await ensureCuadranteBorradorExists(client, {
       arsId,
       anio: Number(ctx.cuadrante.anio_referencia),

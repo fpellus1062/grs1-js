@@ -40,6 +40,8 @@
         title="Borrador activo"></select>
       <span id="asigPeriodoCerradoBadge" class="badge text-bg-warning d-none flex-shrink-0"
         title="Periodo cerrado por borrador canónico" style="font-size: 0.72rem">Periodo cerrado</span>
+      <span id="asigSoloConsultaBadge" class="badge text-bg-secondary d-none flex-shrink-0"
+        title="Existe otro borrador canónico para este período">Solo consulta</span>
       <button class="btn btn-outline-secondary btn-sm px-2 py-1 flex-shrink-0" id="btnEditObservacionesBorrador"
         type="button" title="Ver/editar observaciones del borrador">
         <i class="bi bi-chat-left-text"></i>
@@ -306,6 +308,7 @@
           <select class="form-select" id="nuevoCopiaDesdeBorrador">
             <option value="">— Empezar vacío —</option>
           </select>
+          <div class="form-text">Los agentes de baja o rebajados de servicio no se incluyen en el nuevo borrador, tampoco al copiar sus servicios.</div>
         </div>
         <div class="mb-1">
           <label class="form-label" for="nuevoObservacionesBorrador">Observaciones

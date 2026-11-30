@@ -4033,13 +4033,6 @@
       }
     };
 
-  // ── Barras apiladas: fecha × nivel de grupo (agentes) ──────────────────
-  app.refreshDashboardNivelGrupoStack =
-    async function refreshDashboardNivelGrupoStack(borradorId, anio, mes) {
-      if (!app._dashCharts) app._dashCharts = {};
-
-      let chartEl = document.getElementById('chartHeatmap2');
-
   // ── Matriz: actividad × día (agentes únicos) ─────────────────────────
   app.refreshDashboardPelotonActividadMatrix =
     async function refreshDashboardPelotonActividadMatrix(borradorId, anio, mes) {
@@ -4380,6 +4373,14 @@
         console.error('[Dashboard][MatrixPelotonActividad]', e.message);
       }
     };
+
+  // ── Barras apiladas: fecha × nivel de grupo (agentes) ──────────────────
+  app.refreshDashboardNivelGrupoStack =
+    async function refreshDashboardNivelGrupoStack(borradorId, anio, mes) {
+      if (!app._dashCharts) app._dashCharts = {};
+
+      let chartEl = document.getElementById('chartHeatmap2');
+
       let placeholder = document.getElementById('chartHeatmap2Placeholder');
       let loading = document.getElementById('chartHeatmap2Loading');
       if (!chartEl) return;

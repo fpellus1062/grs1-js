@@ -40,6 +40,9 @@ function mockImport(t, options = {}) {
         return { rows: options.cuadrantes || [{ id: 5, anio_referencia: 2026, mes_referencia: 6, estado: 'activo' }] };
       }
       if (sql.includes('SELECT * FROM asignaciones_borradores WHERE id')) return { rows: [borrador] };
+      if (sql.includes("estado IN ('validado', 'modificado')") && sql.includes('LIMIT 1')) {
+        return { rows: options.canonico ? [options.canonico] : [] };
+      }
       if (sql.includes('FROM agentes\n')) return { rows: options.agentes || [{ id: 11, tip: 'Z99999Z' }, { id: 12, tip: 'A00001B' }] };
       if (sql.includes('FROM actividades\n')) return { rows: options.actividades || [
         { id_actividad: 21, codigo: 'AC', disponible: 'Normal' },
@@ -101,11 +104,21 @@ test('importa de forma atómica altas y ediciones usando las reglas de pernocta'
   assert.equal(insert.params[6], 99999);
   assert.deepEqual(services.map((params) => params[2]), [[21], [22]]);
   assert.deepEqual(logs.map((params) => params[4]), ['BORRADOR_EDITAR', 'BORRADOR_CREAR']);
-  const lockIndex = commands.findIndex((sql) => sql.includes('SELECT id FROM asignaciones_borradores') && sql.includes('FOR UPDATE'));
-  const resolveIndex = commands.findIndex((sql) => sql.includes('SELECT * FROM asignaciones_borradores WHERE id'));
-  assert.ok(lockIndex >= 0 && lockIndex < resolveIndex);
+  const periodLockIndex = commands.findIndex((sql) => sql.includes('pg_advisory_xact_lock'));
+  const rowLockIndex = commands.findIndex((sql) => sql.includes('SELECT * FROM asignaciones_borradores WHERE id') && sql.includes('FOR UPDATE'));
+  assert.ok(periodLockIndex >= 0 && periodLockIndex < rowLockIndex);
   assert.ok(commands.some((sql) => sql.includes('devengos_pendientes = true')));
   assert.equal(commands.at(-1), 'COMMIT');
+});
+
+test('no importa en otro borrador cuando existe uno canónico', async (t) => {
+  const { commands, writes } = mockImport(t, { canonico: { id: 9, estado: 'validado' } });
+  await assert.rejects(
+    service.importarCsv(Buffer.from('Z99999Z;21/06/2026;AC;No'), 5, 8, { id: 4 }, 'GRS1'),
+    /solo de consulta/
+  );
+  assert.equal(writes.length, 0);
+  assert.equal(commands.at(-1), 'ROLLBACK');
 });
 
 test('rechaza el fichero completo si un TIP o una fecha no son válidos', async (t) => {

@@ -2458,6 +2458,17 @@
     state.table.on('renderComplete', insertSearchBand);
     state.table.on('rowSelectionChanged', syncSelectedAgentesForDetalle);
 
+    let pageSizeChanged = false;
+    state.table.on('pageSizeChanged', function () {
+      pageSizeChanged = true;
+    });
+    state.table.on('pageLoaded', function () {
+      if (!pageSizeChanged) return;
+      pageSizeChanged = false;
+      // Recupera el renderizador virtual si pierde las filas al cambiar el tamaño.
+      state.table.redraw(true);
+    });
+
     return state.table;
   }
 

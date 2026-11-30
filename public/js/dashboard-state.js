@@ -181,7 +181,7 @@ window.GRS1Dashboard = {
       path: 'includes/actividades/ficha-modal.html',
     },
     { id: 'turnosSection', path: 'includes/turnos/section.html' },
-    { id: 'asignacionesSection', path: 'includes/asignaciones/section.html' },
+    { id: 'asignacionesSection', path: 'includes/asignaciones/section.html?v=20261201a' },
     {
       id: 'cuadrantesPlanificacionSection',
       path: 'includes/planificacion/cuadrantes-section.html',

@@ -67,6 +67,14 @@ test('rechaza borradores que no corresponden al periodo', async (t) => {
     /no corresponde al período/);
 });
 
+test('rechaza usar un borrador archivado seleccionado', async (t) => {
+  mockDatabase(t, { id: 8, anio: 2026, mes: 2, propietario_id: 4, estado: 'archivado' });
+  await assert.rejects(
+    service.getPernoctasDashboard(2026, 2, 8, 'borrador', { id: 4 }, 'GRS1'),
+    /borrador archivado/
+  );
+});
+
 test('sin borrador seleccionado usa un borrador por periodo', async (t) => {
   const calls = mockDatabase(t);
   const result = await service.getPernoctasDashboard(2026, 1, null, 'borrador', { id: 4 }, 'GRS1');
@@ -149,6 +157,7 @@ test('el gráfico cuenta celdas únicas y selecciona los agentes del mes en la t
       return chart;
     } },
   }, { filename });
+  assert.equal(typeof app.refreshDashboardPelotonActividadMatrix, 'function');
   const contexto = {
     metaData: { actividades: [{ id_actividad: 21, actividad: 'AC', nombre: 'Actividad' }] },
     empleosMetaById: app.testEmpleos({ empleos: [] }),
@@ -168,12 +177,12 @@ test('el gráfico cuenta celdas únicas y selecciona los agentes del mes en la t
   assert.equal(chart.option.series[3].label.formatter({ dataIndex: 5 }), '0');
   assert.equal(chart.option.series[0].itemStyle.color, '#198754');
   assert.equal(chart.option.series[2].itemStyle.color, '#0d6efd');
-  assert.equal(chart.option.legend.data[0], 'Con canónico o definitivo');
-  assert.equal(chart.option.legend.data[1], 'Sin canónico ni definitivo');
+  assert.equal(chart.option.legend.data[0], 'Definitivo');
+  assert.equal(chart.option.legend.data[1], 'Borrador');
   const rendered = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 1200, height: 300 });
   rendered.setOption(chart.option);
   const svg = rendered.renderToSVGString();
-  assert.match(svg, /Sin canónico ni definitivo/);
+  assert.match(svg, /Borrador/);
   assert.match(svg, /Sin datos/);
   rendered.dispose();
   chart.click({ componentType: 'series', dataIndex: 0 });

@@ -119,6 +119,44 @@
       .toLowerCase() === 'consulta';
   }
 
+  function isBorradorSoloConsulta() {
+    let control = app.asignacionesState && app.asignacionesState.control;
+    let seleccionado = getSelectedBorradorId();
+    return !!(control && control.canonico && seleccionado &&
+      Number(control.borrador_id) === Number(seleccionado) &&
+      Number(control.canonico.id) !== Number(seleccionado));
+  }
+
+  function updateBorradorSoloConsultaUi() {
+    let soloConsulta = isBorradorSoloConsulta();
+    let badge = document.getElementById('asigSoloConsultaBadge');
+    if (badge) badge.classList.toggle('d-none', !soloConsulta);
+    [
+      'btnAsigDeleteBorrador', 'btnAsigBulk', 'btnAsigImportar',
+      'btnAsigDelete', 'btnAsigValidate', 'btnAsigConsolidarDevengos',
+      'btnGuardarObservacionesBorrador',
+    ].forEach(function (id) {
+      let button = document.getElementById(id);
+      if (!button) return;
+      if (soloConsulta) {
+        if (!button.dataset.canonicoLock) {
+          button.dataset.canonicoLock = button.disabled ? 'disabled' : 'enabled';
+          button.dataset.canonicoTitle = button.title || '';
+        }
+        button.disabled = true;
+        button.title = 'Solo consulta: existe otro borrador canónico';
+      } else if (!soloConsulta && button.dataset.canonicoLock) {
+        button.disabled = button.dataset.canonicoLock === 'disabled' || isConsultaReadOnlyRole();
+        button.title = button.dataset.canonicoTitle;
+        delete button.dataset.canonicoLock;
+        delete button.dataset.canonicoTitle;
+      }
+    });
+    let text = document.getElementById('editObservacionesBorrador');
+    if (text) text.readOnly = soloConsulta || isConsultaReadOnlyRole();
+    updateNuevoBorradorBtnState();
+  }
+
   function disableWriteActionButtons(buttonIds, titleText) {
     if (!isConsultaReadOnlyRole()) return;
     let ids = Array.isArray(buttonIds) ? buttonIds : [];
@@ -390,7 +428,9 @@
     }
 
     let borradores = app.asignacionesState.borradores || [];
-    let hasCanonico = borradores.some(function (b) {
+    let control = app.asignacionesState.control;
+    let hasCanonico = !!(control && control.canonico &&
+      Number(control.borrador_id) === Number(getSelectedBorradorId())) || borradores.some(function (b) {
       let estado = String((b && b.estado) || '').toLowerCase();
       return estado === 'validado' || estado === 'modificado';
     });
@@ -890,6 +930,8 @@
   app._asig.headers = headers;
   app._asig.chunkItems = chunkItems;
   app._asig.isConsultaReadOnlyRole = isConsultaReadOnlyRole;
+  app._asig.isBorradorSoloConsulta = isBorradorSoloConsulta;
+  app._asig.updateBorradorSoloConsultaUi = updateBorradorSoloConsultaUi;
   app._asig.disableWriteActionButtons = disableWriteActionButtons;
   app._asig.updateBulkProgress = updateBulkProgress;
   app._asig.resetBulkProgress = resetBulkProgress;

@@ -2766,6 +2766,9 @@
     }
 
     async function applyPreviousActividadToCell(cell, actividadId) {
+      if (typeof _.isBorradorSoloConsulta === 'function' && _.isBorradorSoloConsulta()) {
+        throw new Error('Este borrador es solo de consulta');
+      }
       if (!cell || !isDayCellSelectable(cell)) return;
       let rowData = cell.getRow().getData() || {};
       let fecha = getFechaFromDayCell(cell);
@@ -2988,8 +2991,10 @@
       });
 
       menu.appendChild(copiar);
-      menu.appendChild(pegar);
-      menu.appendChild(limpiar);
+      if (!(typeof _.isBorradorSoloConsulta === 'function' && _.isBorradorSoloConsulta())) {
+        menu.appendChild(pegar);
+        menu.appendChild(limpiar);
+      }
 
       let selectedCells = getSelectedDayCells(cell);
       if (selectedCells.length === 1) {
@@ -3028,6 +3033,10 @@
 
             grouped.forEach(function (entry) {
               let badge = createHistoryBadge(entry);
+              if (typeof _.isBorradorSoloConsulta === 'function' && _.isBorradorSoloConsulta()) {
+                badgesWrap.appendChild(badge);
+                return;
+              }
               badge.addEventListener('click', async function (ev) {
                 ev.stopPropagation();
                 try {

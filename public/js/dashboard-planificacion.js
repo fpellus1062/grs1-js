@@ -502,7 +502,7 @@
     return actividad || ('#' + String(actividadId || '—'));
   }
 
-  function applyLeftPanelCollapsed(collapsed, _contextEl) {
+  function applyLeftPanelCollapsed(collapsed) {
     state.leftPanelCollapsed = !!collapsed;
 
     var left = document.getElementById('planifLeftPanel');
@@ -2329,13 +2329,13 @@
         title:
           '<input type="checkbox" class="form-check-input planif-select-all-agentes" ' +
           'aria-label="Seleccionar/deseleccionar todos agentes" title="Seleccionar/deseleccionar todos agentes">',
-        headerClick: function (_e) {
+        headerClick: function () {
           var allChecked = document.querySelector('.planif-select-all-agentes');
           if (!allChecked) return;
           // El clic en el checkbox se maneja en su event listener
           // Este headerClick es para clics en el header en general
         },
-        cellClick: function (e, cell) {
+        cellClick: function (e) {
           e.stopPropagation();
         },
         frozen: true,

@@ -36,7 +36,7 @@ function startDevengosWorker() {
     try {
       const result =
         await asignacionesService.consolidarDevengosPendientesGlobal();
-      if (result && result.has_pending) {
+      if (result && result.has_pending && !result.skipped) {
         console.log(
           `[devengos-worker] consolidado borrador=${result.borrador_id} ars=${result.ars_unidad_id} insertados=${result.insertados} a las ${new Date().toISOString()} `
         );

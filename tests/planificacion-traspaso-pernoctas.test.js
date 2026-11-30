@@ -62,7 +62,7 @@ test('traspasa actividades Pernocta con turno 99999 al insertar y reemplazar', a
     { fecha: '2026-08-03', agente_id: 3, actividad_id: 22, actividad_disponible: 'Normal' },
     { fecha: '2026-08-03', agente_id: 4, actividad_id: 22, actividad_disponible: 'Normal' },
   ];
-  const { inserts, logs } = mockTraspaso(t, rows);
+  const { inserts, logs, commands } = mockTraspaso(t, rows);
   const result = await traspasar();
 
   assert.equal(result.errores, 0);
@@ -71,6 +71,8 @@ test('traspasa actividades Pernocta con turno 99999 al insertar y reemplazar', a
   assert.deepEqual(inserts.map((params) => params[5]), [99999, 99999, 7, 8]);
   assert.equal(JSON.parse(logs[1][11]).fechas['2026-08-03'].turno_id, 99999);
   assert.equal(JSON.parse(logs[1][10]).fechas['2026-08-03'].turno_id, 8);
+  assert.ok(commands.findIndex((sql) => sql.includes('pg_advisory_xact_lock')) <
+    commands.findIndex((sql) => sql.includes('FROM asignaciones_borradores') && sql.includes('estado <>')));
 });
 
 test('si falta el turno de Pernocta activo, revierte el traspaso antes de insertar', async (t) => {

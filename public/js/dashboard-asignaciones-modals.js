@@ -615,6 +615,10 @@
   // ── openAsignacionCellModal ─────────────────────────────────────
 
   app.openAsignacionCellModal = function openAsignacionCellModal(payload) {
+    if (typeof _.isBorradorSoloConsulta === 'function' && _.isBorradorSoloConsulta()) {
+      _.showAlert('Este borrador es solo de consulta', 'warning');
+      return;
+    }
     let modalEl = ensureAsignacionCellModal();
     if (!modalEl) {
       alert('No se pudo crear el modal de asignación.');
@@ -642,12 +646,13 @@
       // @ts-ignore
       actualSaveBtn.disabled = true;
       actualSaveBtn.classList.add('disabled');
-      actualSaveBtn.title = 'Perfil consulta: solo lectura';
+      actualSaveBtn.title = 'Borrador de solo lectura';
     }
 
     actualSaveBtn.onclick = async function () {
-      if (isConsultaReadOnly) {
-        _.showAlert('Perfil consulta: solo lectura', 'warning');
+      if (isConsultaReadOnly ||
+          (typeof _.isBorradorSoloConsulta === 'function' && _.isBorradorSoloConsulta())) {
+        _.showAlert('Borrador de solo lectura', 'warning');
         return;
       }
       let actividadIds = Array.from(actividadesEl.querySelectorAll('.asig-act-item.selected'))

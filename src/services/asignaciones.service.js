@@ -42,6 +42,7 @@ const { tieneAlgunPermiso } = require('./permisos.service');
 const ApiError = require('../utils/ApiError');
 const { withRetry } = require('../utils/retry');
 const { parseAsignacionesCsv } = require('../utils/asignacionesImportCsv');
+const { lockBorradorPeriodo } = require('./asignaciones-borrador-lock');
 
 // ══════════════════════════════════════════════════════════════
 // HELPERS
@@ -640,15 +641,27 @@ async function getCanonicoBorradorByPeriodo(client, {
   return canonico || null;
 }
 
-async function lockBorradorPeriodo(client, { anio, mes, arsUnidadId }) {
-  await client.query('SELECT pg_advisory_xact_lock(hashtext($1::text))', [
-    [
-      'asig:borrador-periodo',
-      String(arsUnidadId || ''),
-      String(anio || ''),
-      String(mes || ''),
-    ].join('|'),
-  ]);
+async function lockBorradorEditable(client, borrador, arsUnidadId) {
+  if (!borrador) throw new Error('El borrador seleccionado no existe');
+  await lockBorradorPeriodo(client, {
+    anio: borrador.anio,
+    mes: borrador.mes,
+    arsUnidadId,
+  });
+  const { rows: [actual] } = await client.query(
+    'SELECT * FROM asignaciones_borradores WHERE id = $1 AND ars_unidad_id = $2 FOR UPDATE',
+    [borrador.id, arsUnidadId]
+  );
+  if (!actual) throw new Error('El borrador seleccionado no existe');
+  const canonico = await getCanonicoBorradorByPeriodo(client, {
+    anio: actual.anio,
+    mes: actual.mes,
+    arsUnidadId,
+  });
+  if (canonico && Number(canonico.id) !== Number(actual.id)) {
+    throw new ApiError(409, 'Este borrador es solo de consulta: existe otro borrador canónico para el período');
+  }
+  return actual;
 }
 
 async function assertNoCanonicoBorradorEnPeriodo(
@@ -795,27 +808,15 @@ async function createBorradorTx(client, data, user, arsUnidadId) {
       `INSERT INTO asignaciones_borrador
          (ars_unidad_id, borrador_id, agente_id, anio, mes, dia, fecha,
           turno_id, observaciones, propietario_id, created_at, updated_at)
-       SELECT $1::varchar, $2::int, agente_id, $3::int, $4::int, dia, fecha,
-              turno_id, observaciones, $5::int, now(), now()
+       SELECT $1::varchar, $2::int, ab.agente_id, $3::int, $4::int, ab.dia, ab.fecha,
+              ab.turno_id, ab.observaciones, $5::int, now(), now()
        FROM asignaciones_borrador ab
+       JOIN agentes ag ON ag.id = ab.agente_id AND ag.ars_unidad_id = ab.ars_unidad_id
        WHERE ab.borrador_id = $6::int
-         AND ab.ars_unidad_id = $1::varchar`,
+         AND ab.ars_unidad_id = $1::varchar
+         AND ag.fecha_baja IS NULL
+         AND COALESCE(ag.situacion_id, '') <> 'REBASE'`,
       [arsUnidadId, borrador.id, anio, mes, user.id, copia_de_id]
-    );
-
-    // Limpieza post-copia: retirar del destino los agentes en baja.
-    await client.query(
-      `DELETE FROM asignaciones_borrador d
-        WHERE d.borrador_id = $1::int
-          AND d.ars_unidad_id = $2::varchar
-          AND EXISTS (
-            SELECT 1
-              FROM agentes ag
-             WHERE ag.id = d.agente_id
-               AND ag.ars_unidad_id = d.ars_unidad_id
-               AND ag.fecha_baja IS NOT NULL
-          )`,
-      [borrador.id, arsUnidadId]
     );
 
     await client.query(
@@ -946,6 +947,9 @@ exports.getPernoctasDashboard = async (anio, mesSeleccionado, borradorId, source
         anio, mes: mesSeleccionado, borrador_id: borradorId,
         user, autoCreate: false, arsUnidadId: arsId,
       });
+      if (seleccionado.estado === 'archivado') {
+        throw new ApiError(400, 'No se puede usar un borrador archivado');
+      }
       if (Number(seleccionado.anio) !== anio || Number(seleccionado.mes) !== mesSeleccionado) {
         throw new ApiError(400, 'El borrador no corresponde al período seleccionado');
       }
@@ -1192,17 +1196,19 @@ exports.updateBorradorObservaciones = async (
   arsUnidadId
 ) => {
   const arsId = requireArsId(arsUnidadId);
-  const {
-    rows: [borrador],
-  } = await db.query(
-    `UPDATE asignaciones_borradores
-     SET observaciones = $1, updated_at = now()
-     WHERE id = $2 AND ars_unidad_id = $3
-     RETURNING *`,
-    [observaciones || null, borrador_id, arsId]
-  );
-  if (!borrador) throw new Error('Borrador no encontrado');
-  return borrador;
+  return withTransaction(async (client) => {
+    const borrador = await lockBorradorEditable(
+      client, await getBorradorById(client, Number(borrador_id), arsId), arsId
+    );
+    const { rows: [updated] } = await client.query(
+      `UPDATE asignaciones_borradores
+       SET observaciones = $1, updated_at = now()
+       WHERE id = $2 AND ars_unidad_id = $3
+       RETURNING *`,
+      [observaciones || null, borrador.id, arsId]
+    );
+    return updated;
+  });
 };
 
 exports.deleteBorradorCompletamente = (data, user, arsUnidadId) =>
@@ -1210,10 +1216,9 @@ exports.deleteBorradorCompletamente = (data, user, arsUnidadId) =>
     const arsId = requireArsId(arsUnidadId);
     const { borrador_id } = data;
 
-    const borrador = await getBorradorById(client, Number(borrador_id), arsId);
-    if (!borrador) {
-      throw new Error('El borrador seleccionado no existe');
-    }
+    const borrador = await lockBorradorEditable(
+      client, await getBorradorById(client, Number(borrador_id), arsId), arsId
+    );
 
     const {
       rows: [{ total: totalAsignaciones }],
@@ -1348,6 +1353,7 @@ exports.getCuadrante = (
             ab.created_at, ab.updated_at,
             ${SQL_TURNO_COLS},
             ${SQL_AGENTE_COLS},
+            ag.peloton_id, ag.situacion_id,
             ${SQL_CATALOGO_COLS}
          FROM asignaciones_borrador ab
          JOIN agentes ag ON ag.id = ab.agente_id
@@ -1356,8 +1362,6 @@ exports.getCuadrante = (
          WHERE ab.borrador_id = $1
          AND ab.dia = 1
          AND ab.ars_unidad_id = $2
-         AND ag.fecha_baja IS NULL
-         AND COALESCE(ag.situacion_id, '') <> 'REBASE'
          ORDER BY ag.escalafon, ag.apellido_1, ag.apellido_2, ag.nombre, ab.fecha`,
         [borrador.id, arsId]
       );
@@ -1450,17 +1454,16 @@ exports.getCuadrante = (
             asig.observaciones, asig.propietario_id,
             asig.validado_por, asig.validado_at, asig.created_at,
             ${SQL_TURNO_COLS},
-            ag.nombre AS agente_nombre, ag.apellido_1 AS agente_apellido1,
-            ag.apellido_2 AS agente_apellido2, ag.tip AS agente_tip,
-            ag.empleo_id, ag.peloton_id, ag.situacion_id
+            ${SQL_AGENTE_COLS},
+            ag.peloton_id, ag.situacion_id,
+            ${SQL_CATALOGO_COLS}
          FROM asignaciones asig
          JOIN turnos  t  ON t.id_turno = asig.turno_id
          JOIN agentes ag ON ag.id = asig.agente_id
+         ${SQL_CATALOGO_JOINS}
          WHERE asig.ars_unidad_id = $1
            AND ${defWhere}
            AND asig.dia = 1
-           AND ag.fecha_baja IS NULL
-           AND COALESCE(ag.situacion_id, '') <> 'REBASE'
          ORDER BY ag.escalafon, ag.apellido_1, ag.apellido_2, ag.nombre, asig.fecha`,
       defParams
     );
@@ -1523,8 +1526,13 @@ async function upsertConClient(client, data, user, arsUnidadId) {
   const periodoDia = 1;
 
     const arsId = requireArsId(arsUnidadId);
+    if (!borrador_id) {
+      await lockBorradorPeriodo(client, {
+        anio: requestedAnio, mes: requestedMes, arsUnidadId: arsId,
+      });
+    }
     // @ts-ignore
-    const borrador = await resolveBorrador(client, {
+    const resolved = await resolveBorrador(client, {
       anio: requestedAnio,
       mes: requestedMes,
       borrador_id,
@@ -1533,9 +1541,10 @@ async function upsertConClient(client, data, user, arsUnidadId) {
       arsUnidadId: arsId,
     });
 
-    if (!borrador?.id) {
+    if (!resolved?.id) {
       throw new Error('No se pudo crear o recuperar el borrador');
     }
+    const borrador = await lockBorradorEditable(client, resolved, arsId);
 
     const periodoAnio = Number(borrador.anio);
     const periodoMes = Number(borrador.mes);
@@ -1656,11 +1665,7 @@ exports.importarCsv = (buffer, cuadranteId, borradorId, user, arsUnidadId) => {
       throw new ApiError(400, 'El cuadrante seleccionado no existe o no está activo');
     }
 
-    await client.query(
-      'SELECT id FROM asignaciones_borradores WHERE id = $1 AND ars_unidad_id = $2 FOR UPDATE',
-      [Number(borradorId), arsId]
-    );
-    const borrador = await resolveBorrador(client, {
+    const resolved = await resolveBorrador(client, {
       anio: Number(cuadrante.anio_referencia),
       mes: Number(cuadrante.mes_referencia),
       borrador_id: Number(borradorId),
@@ -1668,6 +1673,7 @@ exports.importarCsv = (buffer, cuadranteId, borradorId, user, arsUnidadId) => {
       autoCreate: false,
       arsUnidadId: arsId,
     });
+    const borrador = await lockBorradorEditable(client, resolved, arsId);
     if (Number(borrador.anio) !== Number(cuadrante.anio_referencia) ||
         Number(borrador.mes) !== Number(cuadrante.mes_referencia) ||
         borrador.estado === 'archivado') {
@@ -1795,7 +1801,7 @@ exports.bulk = (data, user, arsUnidadId) => {
           throw new Error('Debe seleccionar un borrador para la asignación masiva');
         }
         // @ts-ignore
-        const borrador = await resolveBorrador(client, {
+        const resolved = await resolveBorrador(client, {
           anio,
           mes,
           borrador_id,
@@ -1803,6 +1809,7 @@ exports.bulk = (data, user, arsUnidadId) => {
           autoCreate: false,
           arsUnidadId: arsId,
         });
+        const borrador = await lockBorradorEditable(client, resolved, arsId);
         const periodoAnio = Number(borrador.anio);
         const periodoMes = Number(borrador.mes);
 
@@ -2022,7 +2029,7 @@ exports.deleteBorrador = (data, user, arsUnidadId) => {
       withTransaction(async (client) => {
         const arsId = requireArsId(arsUnidadId);
         // @ts-ignore
-        const borrador = await resolveBorrador(client, {
+        const resolved = await resolveBorrador(client, {
           anio,
           mes,
           borrador_id,
@@ -2030,7 +2037,7 @@ exports.deleteBorrador = (data, user, arsUnidadId) => {
           autoCreate: false,
           arsUnidadId: arsId,
         });
-        if (!borrador) throw new Error('No hay borrador seleccionado');
+        const borrador = await lockBorradorEditable(client, resolved, arsId);
         const periodoAnio = Number(borrador.anio);
         const periodoMes = Number(borrador.mes);
 
@@ -2194,6 +2201,7 @@ exports.copiarMes = (data, user, arsUnidadId) => {
           });
           if (!destinoBorrador)
             throw new Error('El borrador destino seleccionado no existe');
+          destinoBorrador = await lockBorradorEditable(client, destinoBorrador, arsId);
         } else {
           await lockBorradorPeriodo(client, {
             anio: destino_anio,
@@ -2616,13 +2624,9 @@ exports.consolidarDevengosBorrador = ({ borradorId, arsUnidadId, user }) => {
     () =>
       withTransaction(async (client) => {
         const arsId = requireArsId(arsUnidadId);
-        const {
-          rows: [borrador],
-        } = await client.query(
-          `SELECT * FROM asignaciones_borradores WHERE id = $1 AND ars_unidad_id = $2 FOR UPDATE`,
-          [Number(borradorId), arsId]
+        const borrador = await lockBorradorEditable(
+          client, await getBorradorById(client, Number(borradorId), arsId), arsId
         );
-        if (!borrador) throw new Error('El borrador seleccionado no existe');
 
         return consolidarDevengosBorradorConClient(client, {
           borrador,
@@ -2652,23 +2656,29 @@ function consolidarDevengosPendientesUnaVez(arsUnidadId = null) {
     () =>
       withTransaction(async (client) => {
         const whereArs = arsIdFiltro
-          ? ' AND ars_unidad_id::text = $1::text'
+          ? ' AND b.ars_unidad_id::text = $1::text'
           : ' AND 1=1';
         const params = arsIdFiltro ? [arsIdFiltro] : [];
         const {
-          rows: [borrador],
+          rows: [candidate],
         } = await client.query(
-          `SELECT *
-            FROM asignaciones_borradores
-            WHERE devengos_pendientes = true
+          `SELECT b.*
+            FROM asignaciones_borradores b
+            WHERE b.devengos_pendientes = true
             ${whereArs}
-            ORDER BY updated_at ASC NULLS LAST, id ASC
-            FOR UPDATE SKIP LOCKED
+              AND NOT EXISTS (
+                SELECT 1 FROM asignaciones_borradores canonico
+                WHERE canonico.ars_unidad_id = b.ars_unidad_id
+                  AND canonico.anio = b.anio AND canonico.mes = b.mes
+                  AND canonico.estado IN ('validado', 'modificado')
+                  AND canonico.id <> b.id
+              )
+            ORDER BY b.updated_at ASC NULLS LAST, b.id ASC
             LIMIT 1`,
           params
         );
 
-        if (!borrador) {
+        if (!candidate) {
           return {
             ok: true,
             has_pending: false,
@@ -2677,7 +2687,21 @@ function consolidarDevengosPendientesUnaVez(arsUnidadId = null) {
           };
         }
 
-        const arsId = requireArsId(borrador.ars_unidad_id);
+        const arsId = requireArsId(candidate.ars_unidad_id);
+        await lockBorradorPeriodo(client, {
+          anio: candidate.anio, mes: candidate.mes, arsUnidadId: arsId,
+        });
+        const { rows: [borrador] } = await client.query(
+          'SELECT * FROM asignaciones_borradores WHERE id = $1 AND ars_unidad_id = $2 FOR UPDATE',
+          [candidate.id, arsId]
+        );
+        const canonico = borrador && await getCanonicoBorradorByPeriodo(client, {
+          anio: borrador.anio, mes: borrador.mes, arsUnidadId: arsId,
+        });
+        if (!borrador || !borrador.devengos_pendientes ||
+            (canonico && Number(canonico.id) !== Number(borrador.id))) {
+          return { ok: true, has_pending: true, skipped: true };
+        }
         const result = await consolidarDevengosBorradorConClient(client, {
           borrador,
           arsId,
@@ -2715,6 +2739,7 @@ exports.consolidarDevengosPendientesMasivo = async (arsUnidadId) => {
     const result = await exports.consolidarDevengosPendientes(arsId);
     hasPending = !!result && result.has_pending !== false;
     if (!hasPending) break;
+    if (result.skipped) continue;
     procesados.push(result);
     totalInsertados += Number(result.insertados || 0);
   }
@@ -2732,9 +2757,16 @@ exports.getDevengosPendientesResumen = async (arsUnidadId) => {
     rows: [row],
   } = await db.query(
     `SELECT COUNT(*)::int AS total_borradores_pendientes
-       FROM asignaciones_borradores
-      WHERE ars_unidad_id::text = $1::text
-        AND devengos_pendientes = true`,
+       FROM asignaciones_borradores b
+      WHERE b.ars_unidad_id::text = $1::text
+        AND b.devengos_pendientes = true
+        AND NOT EXISTS (
+          SELECT 1 FROM asignaciones_borradores canonico
+          WHERE canonico.ars_unidad_id = b.ars_unidad_id
+            AND canonico.anio = b.anio AND canonico.mes = b.mes
+            AND canonico.estado IN ('validado', 'modificado')
+            AND canonico.id <> b.id
+        )`,
     [arsId]
   );
   return {
@@ -2861,14 +2893,9 @@ exports.validar = (data, user, arsUnidadId) => {
     () =>
       withTransaction(async (client) => {
         const arsId = requireArsId(arsUnidadId);
-        // ★ Lock the borrador row to prevent concurrent validation
-        const {
-          rows: [borrador],
-        } = await client.query(
-          `SELECT * FROM asignaciones_borradores WHERE id = $1 AND ars_unidad_id = $2 FOR UPDATE`,
-          [Number(borrador_id), arsId]
+        const borrador = await lockBorradorEditable(
+          client, await getBorradorById(client, Number(borrador_id), arsId), arsId
         );
-        if (!borrador) throw new Error('El borrador seleccionado no existe');
         if (borrador.estado === 'archivado')
           throw new Error('Este borrador está archivado y no se puede validar');
 

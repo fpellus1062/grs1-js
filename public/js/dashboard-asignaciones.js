@@ -1591,7 +1591,10 @@
     }
 
     try {
-      let res = await fetch('/api/asignaciones/meta', { headers: _.headers() });
+      let res = await fetch('/api/asignaciones/meta', {
+        headers: _.headers(),
+        cache: 'no-store',
+      });
       if (!res.ok)
         throw new Error('No se pudieron cargar metadatos de asignaciones');
       let json = await res.json();
@@ -1609,8 +1612,10 @@
       // La carga inicial de borradores y cuadrante la gestiona el sistema de
       // cuadrantes (dashboard-cuadrantes.js → loadCuadrantes → applyCuadranteSelection).
       // Llamarla aquí también causa una doble carga al inicializar la sección.
+      return true;
     } catch (e) {
       _.showAlert(e.message, 'danger');
+      return false;
     }
   };
 
@@ -1826,6 +1831,7 @@
       );
 
       app.asignacionesState.control = merged.control;
+      _.updateBorradorSoloConsultaUi();
       app.asignacionesState.cuadrante = merged;
       // Compatibilidad: algunas partes del grid aún leen de cuadranteData.
       app.asignacionesState.cuadranteData = merged;
@@ -2292,6 +2298,7 @@
             // @ts-ignore
             copiaSel && copiaSel.value ? Number(copiaSel.value) : null;
           try {
+            if (!(await app.loadAsignacionesMeta())) return;
             let body = { anio: p.anio, mes: p.mes, nombre: nombre };
             if (copia_de_id) body.copia_de_id = copia_de_id;
             // @ts-ignore

@@ -47,6 +47,7 @@ test('el switch restaura su estado e indica Sí o No al cambiar', () => {
 
 test('el modal individual envía el turno de pernocta según la actividad seleccionada', async () => {
   const requests = [];
+  let soloConsulta = false;
   let kpiRefreshes = 0;
   let html = '';
   const elements = {};
@@ -74,6 +75,7 @@ test('el modal individual envía el turno de pernocta según la actividad selecc
       makeModalDraggable() {},
       getPeriodo: () => ({ anio: 2026, mes: 8 }),
       getSelectedBorradorId: () => 1,
+      isBorradorSoloConsulta: () => soloConsulta,
       showAlert() {},
       refreshMetaResumenFromState() { kpiRefreshes++; },
     },
@@ -122,6 +124,10 @@ test('el modal individual envía el turno de pernocta según la actividad selecc
   });
   assert.ok(html.indexOf('id="asigCellPernoctas"') < html.indexOf('id="asigCellObservaciones"'));
   assert.equal(elements.asigCellPernoctas.checked, false);
+  soloConsulta = true;
+  await elements.btnSaveAsigCell.onclick();
+  assert.equal(requests.length, 0);
+  soloConsulta = false;
   await elements.btnSaveAsigCell.onclick();
   assert.equal(requests[0].url, '/api/asignaciones/upsert');
   assert.equal(requests[0].body.turno_id, 99999);
