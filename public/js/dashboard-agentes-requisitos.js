@@ -2150,7 +2150,7 @@
     if (btnReload && !btnReload.dataset.bound) {
       btnReload.dataset.bound = '1';
       btnReload.addEventListener('click', function () {
-        loadRows().catch(function (error) {
+        Promise.all([loadMeta({ preserveAgentes: true }), loadRows()]).catch(function (error) {
           setAlert(error.message || 'No se pudo recargar requisitos periódicos.', 'danger');
         });
       });
