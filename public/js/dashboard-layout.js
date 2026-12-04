@@ -1174,6 +1174,11 @@
         });
 
         chartEmp.off('click');
+        chartEmp.on('click', function () {
+          if (getDashboardDetalleSelectionKey('matrix')) {
+            resetDashboardActividadDetalle();
+          }
+        });
       }
 
       // ── Chart 3: Barras pelotón ────────────────────────────────
@@ -1213,6 +1218,11 @@
         });
 
         chartPel.off('click');
+        chartPel.on('click', function () {
+          if (getDashboardDetalleSelectionKey('matrix')) {
+            resetDashboardActividadDetalle();
+          }
+        });
       }
     } catch (error) {
       console.error('[Dashboard] Error cargando estadísticas:', error.message);
@@ -2426,6 +2436,8 @@
               : ''
           ).trim() || '-',
         nombre: resolveDashboardAgenteNombre(agentRow),
+        peloton: String((agentRow && agentRow.peloton_nombre) || '').trim() || '-',
+        pelotonColor: normalizeDashboardColor(agentRow && (agentRow.peloton_color || agentRow.color_peloton)),
         empleo: resolveDashboardAgenteEmpleo(agentRow, empleosMetaById),
         empleoColor: resolveDashboardAgenteEmpleoColor(agentRow, empleosMetaById),
         diasSet: new Set(),
@@ -2488,6 +2500,8 @@
           agente_id: detail.agente_id,
           tip: detail.tip,
           nombre: detail.nombre,
+          peloton: detail.peloton,
+          pelotonColor: detail.pelotonColor,
           empleo: detail.empleo,
           empleoColor: detail.empleoColor,
           servicios: servicios,
@@ -2763,7 +2777,23 @@
   }
 
   function setDashboardDetalleSelection(type, key) {
-    app._dashActividadDetalleSeleccion = { type: type, key: key };
+    if (type !== 'matrix' && getDashboardDetalleSelectionKey('matrix')) {
+      let chart = app._dashCharts && app._dashCharts.chartMatrix;
+      if (chart && !chart.isDisposed()) {
+        let option = chart.getOption();
+        let series = option.series && option.series[0];
+        if (series && Array.isArray(series.data)) {
+          chart.setOption({
+            series: [{
+              data: series.data.map(function (item) {
+                return item && Array.isArray(item.value) ? item.value : item;
+              }),
+            }],
+          });
+        }
+      }
+    }
+    app._dashActividadDetalleSeleccion = type ? { type: type, key: key } : null;
   }
 
   function formatDashboardDiaLabel(iso) {
@@ -2888,7 +2918,7 @@
       layout: 'fitColumns',
       reactiveData: false,
       height: 280,
-      rowHeight: 26,
+      rowHeight: 24,
       placeholder: 'Selecciona un servicio en el gráfico.',
       columnDefaults: {
         headerSort: true,
@@ -2903,21 +2933,44 @@
         {
           title: 'TIP',
           field: 'tip',
-          width: 90,
+          width: 78,
           headerFilter: 'input',
           hozAlign: 'center',
         },
         {
           title: 'Nombre',
           field: 'nombre',
-          minWidth: 170,
+          minWidth: 150,
           headerFilter: 'input',
+          tooltip: true,
+        },
+        {
+          title: 'Pelotón',
+          field: 'peloton',
+          minWidth: 105,
+          headerFilter: 'input',
+          formatter: function (cell) {
+            let data = cell.getRow().getData();
+            let peloton = String(cell.getValue() || '-');
+            if (peloton === '-') return '-';
+            if (renderColorBadgeHtml) {
+              return renderColorBadgeHtml(peloton, data.pelotonColor || '#888', {
+                escapeHtmlFn: app.escapeHtml,
+                className: 'badge',
+                fontSize: '.95em',
+                contrastThreshold: 0.6,
+              });
+            }
+            return app.escapeHtml(peloton);
+          },
+          tooltip: true,
         },
         {
           title: 'Empleo',
           field: 'empleo',
-          minWidth: 120,
+          minWidth: 105,
           headerFilter: 'input',
+          tooltip: true,
           formatter: function (cell) {
             let data = cell && typeof cell.getRow === 'function'
               ? cell.getRow().getData()
@@ -2941,7 +2994,7 @@
         {
           title: 'Servicio',
           field: 'serviciosLabel',
-          minWidth: 190,
+          minWidth: 140,
           headerFilter: 'input',
           formatter: function (cell) {
             let data =
@@ -2975,7 +3028,7 @@
         {
           title: 'Días',
           field: 'diasLabel',
-          minWidth: 180,
+          minWidth: 160,
           formatter: function (cell) {
             let value = cell ? cell.getValue() : '';
             return app.escapeHtml(String(value || '-'));
@@ -3034,7 +3087,7 @@
     if (app._dashActividadDetalleTable) {
       app._dashActividadDetalleTable.setData([]);
     }
-    app._dashActividadDetalleSeleccion = null;
+    setDashboardDetalleSelection(null, null);
     app._dashActividadDetalleSeleccionMeta = null;
   }
 
@@ -3669,8 +3722,11 @@
           let detalleColor = actividadMeta.color || categoriaColor || GC_GREEN;
 
           actividadToCategoria.set(actividadId, categoriaNombre);
-          if (!detailColorByLabel.has(detalleLabel)) {
-            detailColorByLabel.set(detalleLabel, detalleColor);
+          if (!detailColorByLabel.has(categoriaNombre)) {
+            detailColorByLabel.set(categoriaNombre, new Map());
+          }
+          if (!detailColorByLabel.get(categoriaNombre).has(detalleLabel)) {
+            detailColorByLabel.get(categoriaNombre).set(detalleLabel, detalleColor);
           }
 
           if (!categorias.has(categoriaNombre)) {
@@ -3761,7 +3817,9 @@
               .map(function (detailEntry) {
                 let detailLabel = detailEntry[0];
                 let total = detailEntry[1] || 0;
-                let detalleColor = detailColorByLabel.get(detailLabel) || GC_GREEN;
+                let categoryColors = detailColorByLabel.get(categoriaNombre);
+                let detalleColor =
+                  (categoryColors && categoryColors.get(detailLabel)) || GC_GREEN;
                 return {
                   label: detailLabel,
                   color: detalleColor,
@@ -3841,18 +3899,10 @@
                   return Number(p.value) > 0;
                 })
                 .map(function (p) {
-                  let detalle =
-                    p && p.data && typeof p.data === 'object' && p.data.detail
-                      ? String(p.data.detail)
-                      : '';
                   return (
                     p.marker +
                     ' ' +
-                    app.escapeHtml(
-                      detalle
-                        ? String(p.seriesName || '') + ' · ' + detalle
-                        : String(p.seriesName || '')
-                    ) +
+                    app.escapeHtml(String(p.seriesName || '')) +
                     ': <b>' +
                     p.value +
                     '</b>'
@@ -3894,15 +3944,14 @@
             axisLabel: { fontSize: 10 },
           },
           series: categoriasArr.reduce(function (seriesList, item) {
-            let stackKey = 'categoria-' + String(item.id);
             item.details.forEach(function (detail) {
               let selectedKey = String(
                 getDashboardDetalleSelectionKey('grupo-nivel3') || ''
               );
               seriesList.push({
-                name: item.nombre,
+                name: item.nombre + ' · ' + detail.label,
                 type: 'bar',
-                stack: stackKey,
+                stack: 'no-disponibles',
                 barMaxWidth: 24,
                 itemStyle: { color: detail.color || item.color || GC_GREEN },
                 emphasis: { focus: 'series' },
@@ -3914,6 +3963,7 @@
                   let isSelected = !!selectedKey && currentKey === selectedKey;
                   return {
                     value: agents ? agents.size : 0,
+                    category: item.nombre,
                     detail: detail.label,
                     itemStyle: isSelected
                       ? {
@@ -3944,12 +3994,12 @@
             });
           }
           let fecha = fechas[Number(params && params.dataIndex)] || '';
-          let categoriaNombre = String((params && params.seriesName) || '').trim();
-          let dataItem = /** @type {{ detail?: unknown } | null} */ (
+          let dataItem = /** @type {{ category?: unknown, detail?: unknown } | null} */ (
             params && params.data && typeof params.data === 'object'
               ? params.data
               : null
           );
+          let categoriaNombre = String(dataItem && dataItem.category ? dataItem.category : '').trim();
           let detailLabel = String(dataItem && dataItem.detail ? dataItem.detail : '').trim();
           if (!fecha || !categoriaNombre || !detailLabel) return;
 
@@ -4244,10 +4294,7 @@
               },
               data: data,
               emphasis: {
-                itemStyle: {
-                  borderColor: '#1f2937',
-                  borderWidth: 1,
-                },
+                disabled: true,
               },
               label: {
                 show: true,
@@ -4265,16 +4312,13 @@
           ],
         };
 
-        let selectedMatrixKey = String(
-          getDashboardDetalleSelectionKey('matrix') || ''
-        );
-        if (selectedMatrixKey) {
-          data = data.map(function (entry) {
+        let matrixDataWithSelection = function (selectedKey) {
+          return data.map(function (entry) {
             let currentKey = [
               actividades[Number(entry[1]) || 0] || '',
               String(entry[3] || ''),
             ].join('|');
-            if (currentKey !== selectedMatrixKey) return entry;
+            if (currentKey !== selectedKey) return entry;
             return {
               value: entry,
               itemStyle: {
@@ -4285,20 +4329,15 @@
               },
             };
           });
-          fallbackOption.series[0].data = data;
-        }
+        };
 
+        fallbackOption.series[0].data = matrixDataWithSelection(
+          String(getDashboardDetalleSelectionKey('matrix') || '')
+        );
         chart.setOption(fallbackOption);
 
         chart.off('click');
         chart.on('click', function (params) {
-          if (typeof params.dataIndex === 'number') {
-            chart.dispatchAction({
-              type: 'highlight',
-              seriesIndex: 0,
-              dataIndex: params.dataIndex,
-            });
-          }
           let value = params && params.value ? params.value : [];
           let dayIndex = Number(value[0]);
           let activityIndex = Number(value[1]);
@@ -4318,6 +4357,7 @@
           });
 
           setDashboardDetalleSelection('matrix', selectionKey);
+          chart.setOption({ series: [{ data: matrixDataWithSelection(selectionKey) }] });
           renderDashboardActividadDetalleSelection(
             {
               key: selectionKey,

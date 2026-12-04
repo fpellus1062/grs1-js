@@ -37,7 +37,8 @@ exports.preview = handler(async (req) => {
       fecha_fin || null,
       anio_referencia || null,
       mes_referencia || null,
-      req.arsId
+      req.arsId,
+      Number(req.query.excluir_id) || null
     ),
   };
 });

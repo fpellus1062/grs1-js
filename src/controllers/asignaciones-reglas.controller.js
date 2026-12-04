@@ -288,6 +288,23 @@ exports.getLedgerAgentes = async (req, res, next) => {
   }
 };
 
+exports.getLedgerUltimaFecha = async (req, res, next) => {
+  try {
+    const agenteIds = Array.from(
+      new Set(String(req.query.agente_ids).split(',').map(Number))
+    );
+    const fecha = await service.getLedgerUltimaFecha({
+      arsUnidadId: req.arsId,
+      agenteIds,
+    });
+    res.json({ ok: true, fecha });
+  } catch (error) {
+    next(
+      new ApiError(500, error.message || 'Error al obtener la última fecha del ledger')
+    );
+  }
+};
+
 exports.getLedgerMovimientos = async (req, res, next) => {
   try {
     const movimientos = await service.getLedgerMovimientos({

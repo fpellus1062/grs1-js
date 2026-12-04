@@ -469,7 +469,7 @@ async function obtenerDatos({ anio, mes, borrador_id, ars_unidad_id }) {
 
 // ── Construir libro Excel ─────────────────────────────────────
 
-async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas }) {
+async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas, titulo }) {
   const { agentes, filas } = await obtenerDatos({
     anio,
     mes,
@@ -526,7 +526,7 @@ async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas })
   // ── Hoja principal ────────────────────────────────────────
   const ws = wb.addWorksheet('Cuadrante', {
     pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1 },
-    views: [{ state: 'frozen', ySplit: 1, xSplit: 8 }],
+    views: [{ state: 'frozen', ySplit: 2, xSplit: 8 }],
   });
 
   const HEADER_BG = 'FF1E4D2B';
@@ -549,7 +549,15 @@ async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas })
     'Total Horas',
   ];
 
-  const headerRow = ws.getRow(1);
+  ws.mergeCells(1, 1, 1, headerValues.length);
+  const titleRow = ws.getRow(1);
+  titleRow.height = 24;
+  const titleCell = titleRow.getCell(1);
+  titleCell.value = titulo;
+  titleCell.font = { bold: true, size: 11 };
+  titleCell.alignment = { vertical: 'middle' };
+
+  const headerRow = ws.getRow(2);
   headerValues.forEach((v, i) => {
     const cell = headerRow.getCell(i + 1);
     cell.value = v;
@@ -564,8 +572,10 @@ async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas })
   });
   headerRow.height = 28;
 
-  // ── AutoFiltro en columnas fijas (fila 1) ───────────────────────
-  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 8 } };
+  ws.autoFilter = {
+    from: { row: 2, column: 1 },
+    to: { row: 2 + agentes.length, column: headerValues.length },
+  };
 
   // ── Columnas ──────────────────────────────────────────────
   ws.getColumn(1).width = 12; // Pelotón
@@ -576,12 +586,12 @@ async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas })
   ws.getColumn(6).width = 10; // Grupo
   ws.getColumn(7).width = 18; // Titulación
   ws.getColumn(8).width = 12; // Teléfono
-  for (let c = 9; c <= 8 + fechasCuadrante.length; c++) ws.getColumn(c).width = 7;
+  for (let c = 9; c <= 8 + fechasCuadrante.length; c++) ws.getColumn(c).width = 22;
   const totalHorasCol = 9 + fechasCuadrante.length;
   ws.getColumn(totalHorasCol).width = 11; // Total Horas
 
   // ── Filas de agentes ──────────────────────────────────────
-  let rowIndex = 2;
+  let rowIndex = 3;
   const totalHorasPorDia = Object.fromEntries(fechasCuadrante.map((f) => [f, 0]));
   let totalHorasGeneral = 0;
 
@@ -666,18 +676,15 @@ async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas })
         totalHorasFila += duracionDia;
         totalHorasPorDia[fecha] += duracionDia;
 
-        const actividadCodigos = asig.actividades
-          .map((a) => a.codigo)
-          .filter(Boolean);
-        const primeraHora = asig.actividades.find((a) => a.hora_inicio);
-        const horaStr = primeraHora
-          ? `\n${String(primeraHora.hora_inicio).slice(0, 5)}-${String(primeraHora.hora_fin).slice(0, 5)}`
-          : '';
-        cell.value = actividadCodigos.length
-          ? `${actividadCodigos.join('/')}${horaStr}`
-          : horaStr
-            ? horaStr.trim()
-            : '';
+        const actividadesTexto = asig.actividades.map((a) =>
+          [a.codigo, a.nombre].filter(Boolean).join(' - ')
+        ).filter(Boolean);
+        cell.value = actividadesTexto.join('\n');
+        const lineas = actividadesTexto.reduce(
+          (total, texto) => total + Math.max(1, Math.ceil(texto.length / 20)),
+          0
+        );
+        row.height = Math.min(409, Math.max(row.height, lineas * 12));
 
         const actividadColor =
           asig.actividades.find((a) => a.color && toARGB(a.color, 'FF'))
@@ -695,10 +702,7 @@ async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas })
         const noteLines = [];
         if (asig.obs) noteLines.push(`Obs: ${asig.obs}`);
         asig.actividades.forEach((a) => {
-          let linea = a.nombre || a.codigo;
-          if (a.hora_inicio)
-            linea += ` (${a.hora_inicio.slice(0, 5)}-${a.hora_fin.slice(0, 5)}, ${a.duracion_horas}h)`;
-          noteLines.push(linea);
+          noteLines.push([a.codigo, a.nombre].filter(Boolean).join(' - '));
         });
         if (noteLines.length) cell.note = noteLines.join('\n');
       } else {
@@ -760,7 +764,7 @@ async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas })
 
 exports.exportarXlsx = async (
   res,
-  { anio, mes, borrador_id, nombreBorrador, modo, fechas, user, ars_unidad_id }
+  { anio, mes, borrador_id, cuadrante_id, nombreBorrador, modo, fechas, user, ars_unidad_id }
 ) => {
   let wb;
 
@@ -779,6 +783,24 @@ exports.exportarXlsx = async (
     }
     buildWorkbookPorDia({ wb, agentes, filas, fechasSeleccionadas });
   } else {
+    let cuadranteNombre = `${String(mes).padStart(2, '0')}/${anio}`;
+    if (cuadrante_id) {
+      const resultado = await db.query(
+        `SELECT nombre FROM cuadrantes_planificacion
+         WHERE id = $1 AND ars_unidad_id = $2 AND anio_referencia = $3 AND mes_referencia = $4`,
+        [cuadrante_id, ars_unidad_id, anio, mes]
+      );
+      if (!resultado.rows.length) {
+        throw new Error('El cuadrante seleccionado no corresponde al período o unidad');
+      }
+      cuadranteNombre = resultado.rows[0].nombre;
+    }
+    const fechaSalida = new Intl.DateTimeFormat('es-ES', {
+      timeZone: 'Europe/Madrid',
+      dateStyle: 'short',
+      timeStyle: 'medium',
+    }).format(new Date());
+    const usuarioNombre = (user && (user.nombre || user.username || user.email)) || '—';
     wb = await construirExcel({
       anio,
       mes,
@@ -787,8 +809,30 @@ exports.exportarXlsx = async (
       user,
       ars_unidad_id,
       fechas,
+      titulo: `Cuadrante: ${cuadranteNombre} | Exportado: ${fechaSalida} | Usuario: ${usuarioNombre}`,
     });
   }
+
+  const actividades = await db.query(
+    'SELECT actividad, nombre FROM actividades ORDER BY actividad, id_actividad'
+  );
+  const inventario = wb.addWorksheet('Actividades', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  inventario.columns = [
+    { header: 'Código', key: 'actividad', width: 18 },
+    { header: 'Nombre', key: 'nombre', width: 50 },
+  ];
+  inventario.addRows(actividades.rows);
+  inventario.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: Math.max(1, actividades.rows.length + 1), column: 2 },
+  };
+  inventario.getRow(1).eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = fillSolid('FF1E4D2B');
+    cell.border = borderThin();
+  });
 
   const MESES_ES = [
     'Enero',

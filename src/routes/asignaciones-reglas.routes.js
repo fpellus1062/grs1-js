@@ -18,6 +18,7 @@ const {
   ledgerAgentesQuerySchema,
   ledgerSaldosMensualesQuerySchema,
   ledgerMovimientosQuerySchema,
+  ledgerUltimaFechaQuerySchema,
 } = require('../validators/asignaciones-reglas.validator');
 
 router.use(auth);
@@ -113,6 +114,13 @@ router.get(
   authorize('asignaciones-reglas:leer'),
   validate(ledgerSaldosMensualesQuerySchema, 'query'),
   controller.exportLedgerSaldosExcel
+);
+
+router.get(
+  '/ledger-ultima-fecha',
+  authorize('asignaciones-reglas:leer'),
+  validate(ledgerUltimaFechaQuerySchema, 'query'),
+  controller.getLedgerUltimaFecha
 );
 
 router.get(

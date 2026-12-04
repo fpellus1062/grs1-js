@@ -308,7 +308,7 @@ function buildDiaWrapperTable({ fecha, arsLabel, provincia, pelotonBlocks }) {
 
 exports.exportarPdf = async (
   res,
-  { anio, mes, borrador_id, fechas, user, ars_unidad_id }
+  { anio, mes, borrador_id, fechas, ars_unidad_id }
 ) => {
   const [arsMeta, filas] = await Promise.all([
     getArsMeta(ars_unidad_id),
@@ -323,20 +323,19 @@ exports.exportarPdf = async (
         .filter(Boolean)
     )
   ).sort();
-  const fechasPdf = fechasSolicitadas.length
-    ? fechasSolicitadas
-    : fechasDisponibles;
+  const fechasPdf = (
+    fechasSolicitadas.length ? fechasSolicitadas : fechasDisponibles
+  )
+    .slice()
+    .sort();
 
   if (!fechasPdf.length) {
     throw new Error('No hay fechas disponibles para exportar a PDF');
   }
-  const  filasResumen = [];
-  const timestamp = DateTime.now().setZone(ZONE).setLocale('es');
-  const timestampLabel = timestamp.toFormat('dd/LL/yyyy HH:mm:ss');
-  const usuarioNombre =
-    String(
-      (user && (user.nombre || user.username || user.email)) || '—'
-    ).trim() || '—';
+  const timestampLabel = DateTime.now()
+    .setZone(ZONE)
+    .setLocale('es')
+    .toFormat('dd/LL/yyyy HH:mm:ss');
   const arsLabel =
     arsMeta && arsMeta.id_unidad ? arsMeta.id_unidad : ars_unidad_id || 'GRS';
   const provincia =
@@ -346,21 +345,19 @@ exports.exportarPdf = async (
         ? String(arsMeta.provincia).trim()
         : '';
   const logoPath = path.join(__dirname, '../../public/logogrs1_.png');
+  const buildPortada = (fecha) => ({
+    stack: [
+      { text: 'Parte de Nombramientos', bold: true, fontSize: 24, color: '#276836', margin: [0, 0, 0, 14] },
+      { image: logoPath, width: 180, height: 200, margin: [0, 0, 0, 12] },
+      { text: `ARS Activo: ${arsLabel}${provincia ? ` · ${provincia}` : ''}`, fontSize: 20, margin: [0, 0, 0, 8] },
+      { text: `Fecha: ${formatIsoDate(fecha, "cccc, dd 'de' LLLL 'de' yyyy")}`, fontSize: 13 },
+    ],
+    alignment: 'center',
+    margin: [24, 220, 24, 0],
+  });
   /** @type {any[]} */
-  const content = [
-    {
-      stack: [
-        { text: 'Parte de Nombramientos', bold: true, fontSize: 24, color: '#276836', margin: [0, 0, 0, 14] },
-        { image: logoPath, width: 180, height: 200, margin: [0, 0, 0, 12] },
-        { text: `ARS Activo: ${arsLabel}${provincia ? ` · ${provincia}` : ''}`, fontSize: 20, margin: [0, 0, 0, 8] },
-        { text: `Fecha: ${timestamp.toFormat("cccc, dd 'de' LLLL 'de' yyyy · HH:mm:ss")}`, fontSize: 13 },
-      ],
-      alignment: 'center',
-      margin: [24, 220, 24, 0],
-      pageBreak: 'after',
-    },
-  ];
-  fechasPdf.forEach((fecha, fechaIndex) => {
+  const content = [];
+  fechasPdf.forEach((fecha) => {
     const filasDia = (filas || [])
       .filter((row) => String(row.fecha || '').slice(0, 10) === fecha)
       .sort((a, b) => {
@@ -380,8 +377,6 @@ exports.exportarPdf = async (
           { sensitivity: 'base' }
         );
       });
-    // Acumular filas para resumen general por pelotón y servicio
-    filasResumen.push(...filasDia);
     const pelotones = new Map();
     const pelotonColors = new Map();
     filasDia.forEach((row) => {
@@ -418,18 +413,21 @@ exports.exportarPdf = async (
       pelotonBlocks,
     });
 
-    content.push({
-      ...dayBlock,
-      pageBreak: fechaIndex === 0 ? undefined : 'before',
-    });
-      
+    content.push(
+      content.length ? { ...buildPortada(fecha), pageBreak: 'before' } : buildPortada(fecha)
+    );
+    content.push({ ...dayBlock, pageBreak: 'before' });
+    const resumen = buildResumen(filasDia);
+    if (resumen) content.push(resumen);
   });
 
   if (!content.length) {
     throw new Error('No hay datos disponibles para exportar a PDF');
   }
-  // Construir tabla resumen de agentes por pelotón y servicio (con celdas combinadas por pelotón)
-  if (filasResumen && filasResumen.length > 0) {
+
+  // Resumen de agentes por pelotón y servicio de un día (celdas combinadas por pelotón)
+  function buildResumen(filasResumen) {
+    if (!filasResumen || !filasResumen.length) return null;
     const resumenPorPeloton = new Map();
     filasResumen.forEach((row) => {
       const peloton =
@@ -528,7 +526,7 @@ exports.exportarPdf = async (
       });
     });
 
-    content.push({
+    return {
       table: {
         headerRows: 2,
         widths: [130, '*', 80],
@@ -536,7 +534,7 @@ exports.exportarPdf = async (
       },
       margin: [24, 0, 24, 0],
       pageBreak: 'before',
-    });
+    };
   }
 
   /** @type {any} */
@@ -558,14 +556,8 @@ exports.exportarPdf = async (
       margin: [24, 6, 24, 0],
       columns: [
         {
-          text: `Impreso por: ${usuarioNombre}`,
-          alignment: 'left',
-          fontSize: 8,
-          color: '#64748b',
-        },
-        {
           text: timestampLabel,
-          alignment: 'center',
+          alignment: 'left',
           fontSize: 8,
           color: '#64748b',
         },

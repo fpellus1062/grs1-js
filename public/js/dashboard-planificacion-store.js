@@ -25,6 +25,7 @@
       selectedActividadIds: new Set(),
       asignaciones: [],
       festivosSet: new Set(),
+      cuadrantesPorFecha: new Map(),
       gridFilterAgentes: null,
     };
   };
@@ -37,6 +38,7 @@
     state.selectedActividadIds = new Set();
     state.asignaciones = [];
     state.festivosSet = new Set();
+    state.cuadrantesPorFecha = new Map();
     state.activePlan = null;
     state.activePlanId = null;
     state.versiones = [];

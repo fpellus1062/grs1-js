@@ -10,6 +10,7 @@ router.use(auth);
 router.use(tenant);
 
 // ── Planes ────────────────────────────────────────────────────
+router.get('/cuadrantes-activos', authorize('planificacion:leer'), controller.listarCuadrantesActivos);
 router.get('/planes', authorize('planificacion:leer'), controller.listarPlanes);
 router.get('/planes/:planId', authorize('planificacion:leer'), controller.obtenerPlanPorId);
 router.post('/planes', authorize('planificacion:editar'), controller.crearPlan);

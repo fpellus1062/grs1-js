@@ -303,7 +303,8 @@ exports.preview = async (
   fechaFin,
   anioReferencia,
   mesReferencia,
-  arsUnidadId
+  arsUnidadId,
+  excludeId = null
 ) => {
   let cuadrante;
   if (fechaInicio && fechaFin) {
@@ -317,8 +318,41 @@ exports.preview = async (
     cuadrante = generarCuadrante(anio, mes, { numSemanas: numSemanas || null });
   }
 
-  return applyFestivosToCuadrante(cuadrante, arsUnidadId);
+  const resultado = await applyFestivosToCuadrante(cuadrante, arsUnidadId);
+  const solape = await findSolape(
+    db,
+    arsUnidadId,
+    resultado.fecha_inicio,
+    resultado.fecha_fin,
+    excludeId
+  );
+  return { ...resultado, solapa_con: solape ? mensajeSolape(solape) : null };
 };
+
+async function findSolape(client, arsUnidadId, inicio, fin, excludeId) {
+  const { rows } = await client.query(
+    `SELECT id, nombre, fecha_inicio::text AS fecha_inicio, fecha_fin::text AS fecha_fin
+     FROM cuadrantes_planificacion
+     WHERE ars_unidad_id = $1
+       AND estado <> 'archivado'
+       AND ($4::int IS NULL OR id <> $4::int)
+       AND fecha_inicio <= $3::date
+       AND fecha_fin >= $2::date
+     ORDER BY fecha_inicio
+     LIMIT 1`,
+    [arsUnidadId, inicio, fin, excludeId || null]
+  );
+  return rows && rows.length ? rows[0] : null;
+}
+
+function mensajeSolape(c) {
+  return `Las fechas se solapan con el cuadrante "${c.nombre}" (${c.fecha_inicio} a ${c.fecha_fin}). Los cuadrantes no pueden solaparse.`;
+}
+
+async function assertSinSolape(client, arsUnidadId, inicio, fin, excludeId) {
+  const c = await findSolape(client, arsUnidadId, inicio, fin, excludeId);
+  if (c) throw new Error(mensajeSolape(c));
+}
 
 // ── Crear cuadrante ──────────────────────────────────────────
 
@@ -356,6 +390,17 @@ exports.create = (data, user, arsUnidadId) => {
         numSemanas: num_semanas || null,
       });
     }
+
+    await client.query('SELECT pg_advisory_xact_lock($1)', [
+      Number(arsUnidadId) || 0,
+    ]);
+    await assertSinSolape(
+      client,
+      arsUnidadId,
+      cuadrante.fecha_inicio,
+      cuadrante.fecha_fin,
+      null
+    );
 
     const nombreFinal = nombre || cuadrante.nombre;
 
@@ -468,6 +513,19 @@ exports.update = (id, data, arsUnidadId) => {
         finValue,
         anio_referencia || actual.anio_referencia,
         mes_referencia || actual.mes_referencia
+      );
+    }
+
+    if (estructura) {
+      await client.query('SELECT pg_advisory_xact_lock($1)', [
+        Number(arsUnidadId) || 0,
+      ]);
+      await assertSinSolape(
+        client,
+        arsUnidadId,
+        estructura.fecha_inicio,
+        estructura.fecha_fin,
+        id
       );
     }
 

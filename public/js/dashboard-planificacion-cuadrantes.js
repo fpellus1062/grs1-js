@@ -402,6 +402,7 @@
         encodeURIComponent(mesRef) +
         '&anio_referencia=' +
         encodeURIComponent(anioRef);
+      if (state.editingId) qs += '&excluir_id=' + state.editingId;
 
       let json = await fetchJson('/api/cuadrantes/preview?' + qs, {
         headers: headers(false),
@@ -435,14 +436,19 @@
         window.renderCuadrantePreview('planCuadFormPreview', state.preview);
       }
 
-      let valid = hasReferenceDays(state.preview);
+      let solape = state.preview && state.preview.solapa_con;
+      let valid = hasReferenceDays(state.preview) && !solape;
       let alertEl = getEl('planCuadFormAlert');
       // @ts-ignore
       if (saveBtn) saveBtn.disabled = !valid;
       if (alertEl) {
-        alertEl.innerHTML = valid
-          ? ''
-          : '<div class="alert alert-warning py-1 small mb-1">La referencia seleccionada debe aparecer en el rango</div>';
+        alertEl.innerHTML = solape
+          ? '<div class="alert alert-danger py-1 small mb-1">' +
+            esc(solape) +
+            '</div>'
+          : valid
+            ? ''
+            : '<div class="alert alert-warning py-1 small mb-1">La referencia seleccionada debe aparecer en el rango</div>';
       }
     } catch (e) {
       state.preview = null;

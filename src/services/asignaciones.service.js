@@ -1013,11 +1013,13 @@ exports.getPernoctasDashboard = async (anio, mesSeleccionado, borradorId, source
     const { rows: asignaciones } = await client.query(
       `SELECT cp.id AS cuadrante_id, cp.mes_referencia AS mes, asig.id, asig.fecha::text AS fecha,
               asig.agente_id, ag.tip AS agente_tip, ag.nombre AS agente_nombre,
-              ag.apellido_1 AS agente_apellido1, ag.empleo_id, s.actividad_id
+              ag.apellido_1 AS agente_apellido1, ag.empleo_id,
+              p.descripcion AS peloton_nombre, p.color AS peloton_color, s.actividad_id
          FROM cuadrantes_planificacion cp
          JOIN cuadrantes_planificacion_dias d ON d.cuadrante_id = cp.id
          JOIN ${tabla} asig ON asig.ars_unidad_id = cp.ars_unidad_id AND asig.fecha = d.fecha ${condicionPeriodo}
          JOIN agentes ag ON ag.id = asig.agente_id
+         LEFT JOIN agentes_peloton p ON p.id_peloton = ag.peloton_id
          LEFT JOIN ${tablaServicios} s ON s.${claveServicio} = asig.id AND s.ars_unidad_id = cp.ars_unidad_id
         WHERE cp.ars_unidad_id = $1 AND cp.id = ANY($2::int[])
           AND asig.turno_id = 99999

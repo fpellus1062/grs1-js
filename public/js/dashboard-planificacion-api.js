@@ -146,19 +146,23 @@
       });
     },
 
-    traspasarCuadrantePrepare: function (versionId, cuadranteId) {
+    traspasarCuadrantePrepare: function (versionId, cuadranteId, celdas, sobrescribir) {
       return json('/api/planificacion/versiones/' + versionId + '/traspasar-cuadrante', 'POST', {
         modo: 'prepare',
         cuadrante_id: Number(cuadranteId),
+        celdas: celdas,
+        sobrescribir: sobrescribir,
       });
     },
 
-    traspasarCuadranteChunk: function (versionId, cuadranteId, offset, limit) {
+    traspasarCuadranteChunk: function (versionId, cuadranteId, offset, limit, celdas, sobrescribir) {
       return json('/api/planificacion/versiones/' + versionId + '/traspasar-cuadrante', 'POST', {
         modo: 'chunk',
         cuadrante_id: Number(cuadranteId),
         offset: Number(offset) || 0,
         limit: Number(limit) || 1000,
+        celdas: celdas,
+        sobrescribir: sobrescribir,
       });
     },
 

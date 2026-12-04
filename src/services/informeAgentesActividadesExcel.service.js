@@ -12,22 +12,17 @@ exports.exportar = async (res, report, ajustes = {}) => {
   const sheet = workbook.addWorksheet('Agentes por actividad', {
     views: [{ state: 'frozen', xSplit: 7, ySplit: 7 }],
   });
-  const weeks = report.semanas || [];
   const rows = report.rows || [];
   const groups = (report.cuadrantes || []).map((cuadrante) => ({
     cuadrante,
     columns: (cuadrante.actividades || []).map((activity) => {
       const activityId = Number(activity.id_actividad);
       const prefix = `${cuadrante.key}_a${activityId}`;
-      const activityWeeks = weeks.filter((week) => {
-        const field = `${prefix}_s${week.num_semana}`;
-        return rows.reduce((sum, row) => sum + Number(row[field] || 0), 0) !== 0;
-      });
-      return { activity, activityId, prefix, cuadrante, weeks: activityWeeks };
+      return { activity, activityId, prefix, cuadrante };
     }),
   }));
   const activityColumns = groups.flatMap((group) => group.columns);
-  const colCount = 7 + activityColumns.reduce((sum, item) => sum + item.weeks.length + 3, 0);
+  const colCount = 7 + activityColumns.length * 3;
   const green = 'FF276836';
   const lightGreen = 'FFEAF3ED';
 
@@ -45,7 +40,7 @@ exports.exportar = async (res, report, ajustes = {}) => {
   sheet.getCell(2, 1).font = { bold: true, size: 16};
   sheet.mergeCells(3, 1, 3, colCount);
   sheet.getCell(3, 1).value =
-    'Los semanales y totales calculados cuentan días distintos. Los ajustes son temporales y se incluyen aquí.';
+    'Los totales calculados cuentan días distintos. Los ajustes son temporales y se incluyen aquí.';
   [2, 3].forEach((row) => {
     sheet.getCell(row, 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: lightGreen } };
     sheet.getCell(row, 1).font = { italic: row === 3, size: 10 };
@@ -69,16 +64,11 @@ exports.exportar = async (res, report, ajustes = {}) => {
   let col = 8;
   groups.forEach(({ cuadrante, columns }) => {
     const groupStart = col;
-    columns.forEach(({ activity, weeks: activityWeeks }) => {
+    columns.forEach(({ activity }) => {
       const start = col;
-      const end = col + activityWeeks.length + 2;
+      const end = col + 2;
       sheet.mergeCells(6, start, 6, end);
       sheet.getCell(6, start).value = `${activity.actividad} - ${activity.nombre}`;
-      activityWeeks.forEach((week) => {
-        sheet.getCell(7, col).value =
-          `Semana ${week.num_semana}\n${week.fecha_inicio} a ${week.fecha_fin}`;
-        col += 1;
-      });
       sheet.getCell(7, col++).value = 'Total calculado';
       sheet.getCell(7, col++).value = 'Ajuste';
       sheet.getCell(7, col++).value = 'Total final';
@@ -121,11 +111,8 @@ exports.exportar = async (res, report, ajustes = {}) => {
     row.getCell(6).value = ajusteGeneral;
     row.getCell(7).value = totalGeneral + ajusteGeneral;
     let cell = 8;
-    activityColumns.forEach(({ activityId, prefix, cuadrante, weeks: activityWeeks }) => {
+    activityColumns.forEach(({ activityId, prefix, cuadrante }) => {
       const adjustment = Number(ajustes[`${reportRow.agente_id}:${cuadrante.key}:${activityId}`] || 0);
-      activityWeeks.forEach((week) => {
-        row.getCell(cell++).value = Number(reportRow[`${prefix}_s${week.num_semana}`] || 0);
-      });
       const total = Number(reportRow[`${prefix}_total`] || 0);
       row.getCell(cell++).value = total;
       row.getCell(cell++).value = Number.isInteger(adjustment) ? adjustment : 0;

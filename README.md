@@ -16,6 +16,25 @@ de festivo, de menor a mayor. Esta regla se aplica tanto a la vista previa como
 al guardar o regenerar los días de un cuadrante. Los cuadrantes ya guardados no
 se actualizan automáticamente al modificar los calendarios.
 
+## Planificador y traspaso
+
+Las cabeceras del planificador muestran un punto rojo para los festivos de los
+calendarios activos y fondo verde para las fechas de cualquier cuadrante activo.
+Ambas marcas pueden coincidir. El título de cada fecha incluye los nombres de
+todos los cuadrantes activos que la contienen.
+
+El traspaso copia las celdas con actividad que pasan los filtros de filas y
+fechas, incluso fuera del área visible por desplazamiento, y que pertenecen al
+cuadrante activo seleccionado. El destino es el borrador de asignaciones del
+periodo de ese cuadrante. Por defecto se respetan las asignaciones existentes
+del mismo agente y fecha, aunque no tengan servicios; el switch permite
+sobrescribirlas. El resultado informa de las omitidas.
+
+El cliente envía lotes de hasta 1000 pares agente/fecha y el servidor vuelve a
+comprobar la pertenencia al cuadrante en cada lote. Para compatibilidad, la API
+sin selección explícita conserva la sobrescritura anterior, pero exige offset
+y límite explícitos al procesar cada lote.
+
 ## Importación de asignaciones
 
 En **Asignación de Servicios**, seleccione un cuadrante activo y un borrador

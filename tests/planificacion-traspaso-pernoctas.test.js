@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const db = require('../src/config/db');
 const service = require('../src/services/planificacion.service');
 
-function mockTraspaso(t, rows, turnoPernoctaActivo = true) {
+function mockTraspaso(t, rows, turnoPernoctaActivo = true, conflict = false) {
   const inserts = [];
   const logs = [];
   const commands = [];
@@ -39,7 +39,7 @@ function mockTraspaso(t, rows, turnoPernoctaActivo = true) {
       }
       if (sql.includes('INSERT INTO asignaciones_borrador\n')) {
         inserts.push(params);
-        return { rows: [{ id: 100 + params[4] }] };
+        return { rows: conflict ? [] : [{ id: 100 + params[4] }] };
       }
       if (sql.includes('INSERT INTO asignaciones_log')) logs.push(params);
       return { rows: [] };
@@ -54,6 +54,20 @@ function traspasar() {
     versionId: 1, cuadranteId: 4, arsId: 'GRS1', userId: 3, offset: 0, limit: 100,
   });
 }
+
+test('respetar conserva una asignación creada concurrentemente', async (t) => {
+  const { logs, commands } = mockTraspaso(t, [
+    { fecha: '2026-08-03', agente_id: 3, actividad_id: 22, actividad_disponible: 'Normal' },
+  ], true, true);
+  const result = await service.traspasarCuadranteChunk({
+    versionId: 1, cuadranteId: 4, arsId: 'GRS1', userId: 3, offset: 0, limit: 100, sobrescribir: false,
+  });
+  assert.equal(result.omitidas_existentes, 1);
+  assert.equal(result.copiadas, 0);
+  assert.equal(logs.length, 0);
+  assert.equal(commands.some((sql) => sql.includes('DELETE FROM asignaciones_borrador_servicios')), false);
+  assert.equal(commands.some((sql) => sql.includes('UPDATE asignaciones_borradores')), false);
+});
 
 test('traspasa actividades Pernocta con turno 99999 al insertar y reemplazar', async (t) => {
   const rows = [
@@ -92,4 +106,22 @@ test('no exige el turno de Pernocta para traspasar actividades normales', async 
   assert.equal(result.errores, 0);
   assert.equal(inserts[0][5], 7);
   assert.equal(commands.some((sql) => sql.includes('WHERE id_turno = $1 AND baja_at IS NULL')), false);
+});
+
+test('respetar omite asignaciones existentes incluso sin consultar sus servicios', async (t) => {
+  const { inserts, logs, commands } = mockTraspaso(t, [
+    { fecha: '2026-08-03', agente_id: 2, actividad_id: 21, actividad_disponible: 'Pernocta' },
+    { fecha: '2026-08-03', agente_id: 3, actividad_id: 22, actividad_disponible: 'Normal' },
+  ], false);
+  const result = await service.traspasarCuadranteChunk({
+    versionId: 1, cuadranteId: 4, arsId: 'GRS1', userId: 3, offset: 0, limit: 100, sobrescribir: false,
+  });
+  assert.equal(result.omitidas_existentes, 1);
+  assert.equal(result.copiadas, 1);
+  assert.equal(result.detalles[0].accion, 'omitida_existente');
+  assert.equal(inserts.length, 1);
+  assert.equal(logs.length, 1);
+  assert.equal(commands.some((sql) => sql.includes('SELECT actividad_id') && sql.includes('asignaciones_borrador_servicios')), false);
+  assert.equal(commands.some((sql) => sql.includes('WHERE id_turno = $1 AND baja_at IS NULL')), false);
+  assert.match(commands.find((sql) => sql.includes('INSERT INTO asignaciones_borrador\n')), /DO NOTHING/);
 });

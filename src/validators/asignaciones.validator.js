@@ -173,6 +173,7 @@ exports.exportarCuadranteSchema = Joi.object({
   anio: Joi.number().integer().min(2020).max(2100).required(),
   mes: Joi.number().integer().min(1).max(12).required(),
   borrador_id: Joi.number().integer().positive().allow(null, ''),
+  cuadrante_id: Joi.number().integer().positive().allow(null, ''),
   nombre_borrador: Joi.string().trim().max(200).allow('', null),
   formato: Joi.string().valid('xlsx', 'pdf').default('xlsx'),
   modo: Joi.string().valid('normal', 'por_dia').default('normal'),

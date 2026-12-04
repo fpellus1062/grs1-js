@@ -133,6 +133,7 @@ window.GRS1Dashboard = {
     selectedActividadIds: [],
     actividadFechaInicio: '',
     actividadFechaFin: '',
+    actividadFechasContinuas: 0,
     asigCellHistoryMode: false,
     columnFilterFocus: null,
     selectedAgenteIdsVista: [],

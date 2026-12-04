@@ -189,6 +189,13 @@
           style="font-size: 0.68rem; width: 90px; padding: 3px 4px;" title="Fecha fin" />
       </div>
 
+      <div class="flex-shrink-0 ms-2">
+      <div class="d-flex align-items-center gap-2">
+        <input id="planifFechasContinuas" class="form-control form-control-sm" type="number" min="0" max="366" step="1" value="0" style="width: 4.5rem" title="0 = no se exigen días consecutivos; N = al menos N días consecutivos" />
+        <label id="planifFechasContinuasLabel" class="form-check-label small" for="planifFechasContinuas">Fechas continuas</label>
+      </div>
+      </div>
+
       <!-- Buscador de actividades -->
       <input id="planifActividadBuscar" type="text" class="form-control form-control-sm flex-shrink-0 mx-1"
         placeholder="Buscar..." style="font-size: 0.64rem; padding: 2px 4px;" />
@@ -227,6 +234,7 @@
       </button>
       <span class="vr mx-0 opacity-25"></span>
       <small id="planifGridInfo" class="text-muted flex-shrink-0" style="font-size: 0.7rem">—</small>
+      <small class="text-muted flex-shrink-0" style="font-size: 0.7rem"><span style="color:#c62828">●</span> Festivo · <span style="background:#c9e6d3">Cuadrante activo</span></small>
       <small id="planifSelCeldasCount" class="text-primary fw-semibold ms-0" style="font-size: 0.7rem"></small>
       <small class="text-muted ms-1 d-none d-lg-inline"
         style="font-size: 0.65rem">Clic=sel·Ctrl+Clic=multi·Dcho=menú</small>
@@ -366,10 +374,13 @@
       <div class="modal-body">
         <div id="planifTraspasarConfirmPanel">
           <p class="mb-2" style="font-size: 0.9rem">
-            Se copiarán las actividades de la versión activa al cuadrante seleccionado.
+            Se copiarán las actividades de las filas y fechas que pasan los filtros del grid, incluidas las que requieren desplazamiento, solo cuando coincidan con el cuadrante seleccionado.
           </p>
-          <div class="alert alert-warning py-2 mb-2" style="font-size:.82rem">
-            Si una asignación ya existe para el mismo agente y fecha, se eliminará y se insertará de nuevo.
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" role="switch" id="planifTraspasarSobrescribir">
+            <label class="form-check-label" for="planifTraspasarSobrescribir" style="font-size:.82rem">
+              Sobrescribir asignaciones existentes. Desactivado: respetarlas y omitirlas, aunque no tengan servicios.
+            </label>
           </div>
           <div class="form-check form-switch mb-2">
             <input class="form-check-input" type="checkbox" role="switch" id="planifTraspasarLogDetallado">
@@ -388,7 +399,7 @@
             <small class="text-muted"><span id="planifTraspasarProgressText">0</span> / <span
                 id="planifTraspasarProgressTotal">0</span> fila(s)</small>
             <small class="text-muted">Copiadas: <span id="planifTraspasarCopiadas">0</span> · Reemplazos: <span
-                id="planifTraspasarReemplazos">0</span> · Errores: <span id="planifTraspasarErrores">0</span></small>
+                id="planifTraspasarReemplazos">0</span> · Existentes omitidas: <span id="planifTraspasarOmitidas">0</span> · Errores: <span id="planifTraspasarErrores">0</span></small>
           </div>
           <div class="progress mb-2" style="height: 22px;">
             <div id="planifTraspasarProgressBar" class="progress-bar progress-bar-striped progress-bar-animated"

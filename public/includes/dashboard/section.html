@@ -140,23 +140,26 @@
     min-height: 300px;
   }
 
-  .dash-service-detail-table .tabulator {
+  .dash-service-detail-table.tabulator {
     border: 0;
-    font-size: .82rem;
+    font-size: .76rem;
   }
 
-  .dash-service-detail-table .tabulator .tabulator-header .tabulator-col,
-  .dash-service-detail-table .tabulator .tabulator-header .tabulator-col input {
-    font-size: .78rem;
+  .dash-service-detail-table.tabulator .tabulator-header .tabulator-col,
+  .dash-service-detail-table.tabulator .tabulator-header .tabulator-col input {
+    font-size: .74rem;
   }
 
-  .dash-service-detail-table .tabulator .tabulator-header .tabulator-col {
-    padding-top: .15rem;
-    padding-bottom: .15rem;
+  .dash-service-detail-table.tabulator .tabulator-header .tabulator-col .tabulator-col-content {
+    padding: .2rem .25rem;
   }
 
-  .dash-service-detail-table .tabulator .tabulator-cell {
-    padding: .2rem .35rem;
+  .dash-service-detail-table.tabulator .tabulator-header .tabulator-col input {
+    padding: .1rem .2rem;
+  }
+
+  .dash-service-detail-table.tabulator .tabulator-cell {
+    padding: .1rem .25rem;
   }
 
   .dash-service-detail-tools {
@@ -269,12 +272,13 @@
         <div class="card-body p-2 d-flex flex-column dash-chart-panel-body-lg">
           <div id="chartGrupoNivel3StackPlaceholder" class="text-center text-muted py-5 dash-chart-placeholder">
             <i class="bi bi-bar-chart d-block fs-1 opacity-25 mb-2"></i>
-            Selecciona la fuente para ver el apilado por grupos categoría.
+            Selecciona la fuente para ver los servicios apilados por fecha.
           </div>
           <div id="chartGrupoNivel3StackLoading" class="text-center text-muted py-4 dash-loading-hidden">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>Cargando grupos categoría...
+            <div class="spinner-border spinner-border-sm me-2" role="status"></div>Cargando servicios...
           </div>
           <div id="chartGrupoNivel3Stack" class="dash-chart-grid dash-chart-grid-lg dash-chart-hidden"></div>
+          <div class="text-muted small px-2">Cada agente se cuenta una vez por servicio y fecha; puede aparecer en varios tramos.</div>
         </div>
       </div>
     </div>

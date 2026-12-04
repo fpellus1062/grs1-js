@@ -431,7 +431,7 @@ test('omite agentes cuyo total calculado de fila es cero', () => {
   assert.deepEqual(report.rows.map((row) => row.agente_id), [4]);
 });
 
-test('el Excel omite semanas con total de columna cero por actividad', async () => {
+test('el Excel no incluye columnas de semanas', async () => {
   let buffer;
   const response = {
     setHeader() {},
@@ -494,18 +494,16 @@ test('el Excel omite semanas con total de columna cero por actividad', async () 
   assert.equal(sheet.getCell('H5').value, 'Agosto');
   assert.equal(sheet.getCell('H6').value, 'MEL - Melilla');
   assert.equal(sheet.getCell('H8').value, 2);
-  assert.equal(sheet.getCell('L8').value, 3);
-  assert.equal(sheet.getCell('H9').value, 2);
+  assert.equal(sheet.getCell('K8').value, 3);
+  assert.equal(sheet.getCell('I8').value, 2);
   assert.equal(sheet.getCell('F8').value, 1);
   assert.equal(sheet.getCell('G8').value, 6);
-  assert.equal(sheet.getCell('K8').value, 4);
-  assert.equal(sheet.getCell('O8').value, 2);
+  assert.equal(sheet.getCell('J8').value, 4);
+  assert.equal(sheet.getCell('M8').value, 2);
   assert.deepEqual(sheet.getRow(7).values.slice(8), [
-    'Semana 1\n2026-08-03 a 2026-08-09',
     'Total calculado',
     'Ajuste',
     'Total final',
-    'Semana 2\n2026-08-10 a 2026-08-16',
     'Total calculado',
     'Ajuste',
     'Total final',
@@ -532,11 +530,11 @@ test('el Excel separa la misma actividad y sus ajustes entre cuadrantes', async 
   await workbook.xlsx.load(buffer);
   const sheet = workbook.getWorksheet('Agentes por actividad');
   assert.equal(sheet.getCell('H5').value, 'Diciembre');
-  assert.equal(sheet.getCell('L5').value, 'Enero');
+  assert.equal(sheet.getCell('K5').value, 'Enero');
   assert.equal(sheet.getCell('H6').value, 'MEL - Melilla');
-  assert.equal(sheet.getCell('L6').value, 'MEL - Melilla');
-  assert.equal(sheet.getCell('J8').value, 3);
-  assert.equal(sheet.getCell('N8').value, -1);
+  assert.equal(sheet.getCell('K6').value, 'MEL - Melilla');
+  assert.equal(sheet.getCell('I8').value, 3);
+  assert.equal(sheet.getCell('L8').value, -1);
   assert.equal(sheet.getCell('F8').value, 2);
   assert.equal(sheet.getCell('G8').value, 5);
 });

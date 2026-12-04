@@ -418,7 +418,8 @@ exports.importarMovimientosLedgerCsvSchema = Joi.object({
       Joi.object({
         fecha: dateSchema.required(),
         tip: Joi.string().trim().max(50).required(),
-        dias: Joi.number().precision(2).invalid(0).required(),
+        tipo_movimiento: Joi.string().trim().lowercase().valid('devengo', 'descanso').required(),
+        dias: Joi.number().positive().precision(2).required(),
         observaciones: Joi.string().trim().max(500).allow('', null),
         line: Joi.number().integer().min(2).allow(null),
       })
@@ -445,6 +446,14 @@ exports.ledgerSaldosMensualesQuerySchema = Joi.object({
 
 exports.ledgerAgentesQuerySchema = Joi.object({
   anio: Joi.number().integer().min(2020).max(2100),
+});
+
+exports.ledgerUltimaFechaQuerySchema = Joi.object({
+  agente_ids: Joi.string()
+    .trim()
+    .pattern(/^\d+(,\d+)*$/)
+    .max(20000)
+    .required(),
 });
 
 exports.ledgerMovimientosQuerySchema = Joi.object({

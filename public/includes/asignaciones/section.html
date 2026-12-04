@@ -90,7 +90,8 @@
           </ul>
         </div>
 
-        <div class="modal fade" id="asigImportarModal" tabindex="-1" aria-labelledby="asigImportarModalLabel" aria-hidden="true">
+        <div class="modal fade" id="asigImportarModal" tabindex="-1" aria-labelledby="asigImportarModalLabel"
+          aria-hidden="true">
           <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
               <div class="modal-header">
@@ -98,11 +99,14 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
               </div>
               <div class="modal-body">
-                <p class="small">CSV UTF-8 separado por punto y coma: TIP;fecha;actividad;pernocta. Fecha DD/MM/AAAA y pernocta Sí o No. La cabecera es opcional.</p>
-                <p class="small text-warning-emphasis">Las actividades de las celdas existentes se sustituirán. Si hay errores no se guardará ninguna fila.</p>
+                <p class="small">CSV UTF-8 separado por punto y coma: TIP;fecha;actividad;pernocta. Fecha DD/MM/AAAA y
+                  pernocta Sí o No. La cabecera es opcional.</p>
+                <p class="small text-warning-emphasis">Las actividades de las celdas existentes se sustituirán. Si hay
+                  errores no se guardará ninguna fila.</p>
                 <label for="asigImportarFichero" class="form-label">Fichero CSV</label>
                 <input id="asigImportarFichero" type="file" class="form-control" accept=".csv,text/csv" />
-                <div id="asigImportarErrores" class="alert alert-danger mt-2 d-none" role="alert" style="white-space:pre-wrap;max-height:14rem;overflow:auto"></div>
+                <div id="asigImportarErrores" class="alert alert-danger mt-2 d-none" role="alert"
+                  style="white-space:pre-wrap;max-height:14rem;overflow:auto"></div>
               </div>
               <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -209,6 +213,13 @@
                   title="Fecha final para filtrar actividades" />
               </div>
             </div>
+            <div class="d-flex align-items-center gap-2 mt-2 mx-1">
+              <input id="asigActividadFilterFechasContinuas" class="form-control form-control-sm" type="number"
+                min="0" max="366" step="1" value="0" style="width: 4.5rem"
+                title="0 = no se exigen días consecutivos; N = al menos N días consecutivos" />
+              <label id="asigActividadFilterFechasContinuasLabel" class="form-check-label small"
+                for="asigActividadFilterFechasContinuas">Fechas continuas</label>
+            </div>
             <div id="asigActividadFilterList" class="asig-actividad-filter-list"></div>
           </div>
         </div>
@@ -308,7 +319,8 @@
           <select class="form-select" id="nuevoCopiaDesdeBorrador">
             <option value="">— Empezar vacío —</option>
           </select>
-          <div class="form-text">Los agentes de baja o rebajados de servicio no se incluyen en el nuevo borrador, tampoco al copiar sus servicios.</div>
+          <div class="form-text">Los agentes de baja o rebajados de servicio no se incluyen en el nuevo borrador,
+            tampoco al copiar sus servicios.</div>
         </div>
         <div class="mb-1">
           <label class="form-label" for="nuevoObservacionesBorrador">Observaciones

@@ -52,6 +52,7 @@
       selectedActividadIds: new Set(),
       asignaciones: [],
       festivosSet: new Set(), // Set<string ISO> de fechas festivas del calendario ARS
+      cuadrantesPorFecha: new Map(),
       gridFilterAgentes: null, // Set<string> de agente_id visibles en el grid, null = todos
     };
   }
@@ -66,6 +67,9 @@
   var _planifSelectedAgenteIds = new Set(); // Agentes seleccionados para exportar
 
   function resetPlanificacionStateData() {
+    var switchContinuas = getEl('planifFechasContinuas');
+    if (switchContinuas) switchContinuas.value = '0';
+    actualizarTextoFechasContinuas();
     if (app.resetPlanificacionStoreState) {
       app.resetPlanificacionStoreState(state);
       return;
@@ -76,6 +80,7 @@
     state.selectedActividadIds = new Set();
     state.asignaciones = [];
     state.festivosSet = new Set();
+    state.cuadrantesPorFecha = new Map();
     _planifSelectedAgenteIds.clear();
     state.activePlan = null;
     state.activePlanId = null;
@@ -344,18 +349,22 @@
           comentario: comentario || '',
         });
       },
-      traspasarCuadrantePrepare: function (versionId, cuadranteId) {
+      traspasarCuadrantePrepare: function (versionId, cuadranteId, celdas, sobrescribir) {
         return apiJson('/api/planificacion/versiones/' + versionId + '/traspasar-cuadrante', 'POST', {
           modo: 'prepare',
           cuadrante_id: Number(cuadranteId),
+          celdas: celdas,
+          sobrescribir: sobrescribir,
         });
       },
-      traspasarCuadranteChunk: function (versionId, cuadranteId, offset, limit) {
+      traspasarCuadranteChunk: function (versionId, cuadranteId, offset, limit, celdas, sobrescribir) {
         return apiJson('/api/planificacion/versiones/' + versionId + '/traspasar-cuadrante', 'POST', {
           modo: 'chunk',
           cuadrante_id: Number(cuadranteId),
           offset: Number(offset) || 0,
           limit: Number(limit) || 1000,
+          celdas: celdas,
+          sobrescribir: sobrescribir,
         });
       },
       descartarBorrador: function (borradorId) {
@@ -426,14 +435,14 @@
   function getActivePlanBounds() {
     if (!DateTime) return null;
     if (state.activePlan && state.activePlan.fecha_inicio && state.activePlan.fecha_fin) {
-      var planStart = DateTime.fromISO(String(state.activePlan.fecha_inicio).slice(0, 10)).startOf('day');
-      var planEnd = DateTime.fromISO(String(state.activePlan.fecha_fin).slice(0, 10)).startOf('day');
+      var planStart = DateTime.fromISO(String(state.activePlan.fecha_inicio).slice(0, 10), { zone: 'utc' }).startOf('day');
+      var planEnd = DateTime.fromISO(String(state.activePlan.fecha_fin).slice(0, 10), { zone: 'utc' }).startOf('day');
       if (planStart.isValid && planEnd.isValid && planEnd >= planStart) {
         return { start: planStart, end: planEnd };
       }
     }
     if (!state.activeAnio || !state.activeMes) return null;
-    var fallbackStart = DateTime.fromObject({ year: state.activeAnio, month: state.activeMes, day: 1 }).startOf('day');
+    var fallbackStart = DateTime.fromObject({ year: state.activeAnio, month: state.activeMes, day: 1 }, { zone: 'utc' }).startOf('day');
     if (!fallbackStart.isValid) return null;
     var fallbackEnd = fallbackStart
       .plus({ months: Math.max(1, Number(state.viewMonths) || 1) - 1 })
@@ -638,7 +647,7 @@
         year: state.activeAnio,
         month: state.activeMes,
         day: 1,
-      });
+      }, { zone: 'utc' });
       var fallbackEnd = fallbackStart
         .plus({ months: Math.max(1, Number(state.viewMonths) || 1) - 1 })
         .endOf('month')
@@ -987,7 +996,7 @@
       }
     }
 
-    await cargarFestivos();
+    await Promise.all([cargarFestivos(), cargarCuadrantesActivos()]);
 
     actualizarInfoGrid();
     actualizarRangoInputs();
@@ -1045,6 +1054,7 @@
     actualizarNavMes();
     actualizarInfoGrid();
     actualizarRangoInputs();
+    await Promise.all([cargarFestivos(), cargarCuadrantesActivos()]);
 
     if (state.activePlanId) {
       await cargarBorradores(state.activePlanId);
@@ -1288,7 +1298,9 @@
       '<span class="planif-ctx-dot" style="background:#dee2e6;border:1px solid #adb5bd"></span>' +
       '<span class="planif-act-filter-body">' +
       '<span class="planif-act-filter-head">' +
-      '<span class="planif-act-filter-title fst-italic">Sin Actividad (algún día)</span>' +
+      '<span class="planif-act-filter-title fst-italic">Sin Actividad (' +
+      (leerDiasContinuos() > 0 ? leerDiasContinuos() + ' días seguidos' : 'algún día') +
+      ')</span>' +
       '</span>' +
       '</span>' +
       '</label>';
@@ -2238,6 +2250,9 @@
         getFestivosSet: function () {
           return state.festivosSet;
         },
+        getCuadrantesPorFecha: function () {
+          return state.cuadrantesPorFecha || new Map();
+        },
         getGridFilterAgentes: function () {
           return state.gridFilterAgentes;
         },
@@ -2750,6 +2765,17 @@
     return fechas;
   }
 
+  function leerDiasContinuos() {
+    var input = getEl('planifFechasContinuas');
+    var n = Math.floor(Number(input && input.value));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function actualizarTextoFechasContinuas() {
+    var label = getEl('planifFechasContinuasLabel');
+    if (label) label.textContent = 'Fechas continuas';
+  }
+
   function filtrarPorActividadesSeleccionadas() {
     // @ts-ignore
     var fechaInicio = getEl('planifFechaInicio').value;
@@ -2767,10 +2793,11 @@
     var allSelectedIds = getSelectedActividadIds();
     var filterEmpty = allSelectedIds.indexOf('__EMPTY__') !== -1;
     var filterAny = allSelectedIds.indexOf('__ANY__') !== -1;
+    var fechasContinuas = leerDiasContinuos();
     var actividadIds = allSelectedIds.filter(function (id) { return id !== '__EMPTY__'; });
     actividadIds = actividadIds.filter(function (id) { return id !== '__ANY__'; });
 
-    if (!actividadIds.length && !filterEmpty && !filterAny) {
+    if (!actividadIds.length && !filterEmpty && !filterAny && !fechasContinuas) {
       showAlert('Marca al menos una actividad para buscar.', 'warning');
       return;
     }
@@ -2783,8 +2810,53 @@
 
     var idsSet = new Set();
 
+    if (fechasContinuas) {
+      var inInicio = getEl('planifFechaInicio');
+      var inFin = getEl('planifFechaFin');
+      if ((inInicio.min && fechaInicio < inInicio.min) ||
+          (inFin.max && fechaFin > inFin.max)) {
+        showAlert('El rango de fechas debe estar dentro de la vista del plan.', 'warning');
+        return;
+      }
+
+      var actividadesPorAgente = new Map();
+      state.agentes.forEach(function (ag) {
+        var id = String(ag.id || ag.agente_id || '');
+        if (id) actividadesPorAgente.set(id, new Map());
+      });
+      state.asignaciones.forEach(function (a) {
+        var fecha = String(a.fecha || '').slice(0, 10);
+        var agenteId = String(a.agente_id || '');
+        var actividadId = String(a.actividad_id || '');
+        if (!agenteId || !actividadId || fecha < fechaInicio || fecha > fechaFin) return;
+        if (!actividadesPorAgente.has(agenteId)) actividadesPorAgente.set(agenteId, new Map());
+        var porFecha = actividadesPorAgente.get(agenteId);
+        if (!porFecha.has(fecha)) porFecha.set(fecha, new Set());
+        porFecha.get(fecha).add(actividadId);
+      });
+      actividadesPorAgente.forEach(function (porFecha, agenteId) {
+        var dias = fechas.map(function (fecha) { return porFecha.get(fecha) || new Set(); });
+        var hayRacha = function (predicado) {
+          var racha = 0;
+          for (var i = 0; i < dias.length; i += 1) {
+            racha = predicado(dias[i]) ? racha + 1 : 0;
+            if (racha >= fechasContinuas) return true;
+          }
+          return false;
+        };
+        var conActividad = hayRacha(function (ids) { return ids.size > 0; });
+        var sinActividad = hayRacha(function (ids) { return ids.size === 0; });
+        var mismaActividad = actividadIds.some(function (id) {
+          return hayRacha(function (ids) { return ids.has(String(id)); });
+        });
+        if ((filterAny && conActividad) || (filterEmpty && sinActividad) ||
+            mismaActividad || (!actividadIds.length && !filterAny && !filterEmpty && conActividad)) {
+          idsSet.add(agenteId);
+        }
+      });
+    }
     // Agentes con actividades concretas en el rango
-    if (actividadIds.length) {
+    if (!fechasContinuas && actividadIds.length) {
       var actividadSet = new Set(
         actividadIds.map(function (id) { return String(id); })
       );
@@ -2799,7 +2871,7 @@
     }
 
     // Agentes con CUALQUIER actividad en el rango (OR con los anteriores)
-    if (filterAny) {
+    if (!fechasContinuas && filterAny) {
       state.asignaciones.forEach(function (a) {
         var fecha = String(a.fecha).slice(0, 10);
         if (fecha < fechaInicio || fecha > fechaFin) return;
@@ -2809,7 +2881,7 @@
     }
 
     // Agentes con al menos un día SIN actividad en el rango (OR con los anteriores)
-    if (filterEmpty) {
+    if (!fechasContinuas && filterEmpty) {
       var fechasSet = new Set(fechas);
       var actividadPorAgente = {};
       state.asignaciones.forEach(function (a) {
@@ -2833,6 +2905,7 @@
     }
 
     state.gridFilterAgentes = idsSet;
+    actualizarTextoFechasContinuas();
     renderGrid();
     showAlert(
       idsSet.size + ' agente(s) encontrado(s) en el rango seleccionado.',
@@ -2841,11 +2914,27 @@
   }
 
   async function listarCuadrantesActivos() {
-    var response = await api('/api/cuadrantes');
+    var response = await api('/api/planificacion/cuadrantes-activos');
     var data = Array.isArray(response && response.data) ? response.data : [];
     return data.filter(function (c) {
       return String(c && c.estado || '').toLowerCase() === 'activo';
     });
+  }
+
+  async function cargarCuadrantesActivos() {
+    state.cuadrantesPorFecha = new Map();
+    try {
+      var activos = await listarCuadrantesActivos();
+      activos.forEach(function (c) {
+        (Array.isArray(c.fechas) ? c.fechas : []).forEach(function (fecha) {
+          var iso = String(fecha).slice(0, 10);
+          if (!state.cuadrantesPorFecha.has(iso)) state.cuadrantesPorFecha.set(iso, []);
+          state.cuadrantesPorFecha.get(iso).push(String(c.nombre || ('Cuadrante ' + c.id)));
+        });
+      });
+    } catch (e) {
+      showAlert('No se pudieron cargar las fechas de cuadrantes activos: ' + e.message, 'warning');
+    }
   }
 
   function renderListaCuadrantesActivos(items) {
@@ -2917,6 +3006,7 @@
     var copiadasEl = getEl('planifTraspasarCopiadas');
     var reemplazosEl = getEl('planifTraspasarReemplazos');
     var erroresEl = getEl('planifTraspasarErrores');
+    var omitidasEl = getEl('planifTraspasarOmitidas');
     var logBox = getEl('planifTraspasarLog');
     var resultEl = getEl('planifTraspasarResultado');
 
@@ -2930,6 +3020,7 @@
     if (copiadasEl) copiadasEl.textContent = '0';
     if (reemplazosEl) reemplazosEl.textContent = '0';
     if (erroresEl) erroresEl.textContent = '0';
+    if (omitidasEl) omitidasEl.textContent = '0';
     if (logBox) logBox.innerHTML = '';
     if (resultEl) {
       resultEl.style.display = 'none';
@@ -2966,13 +3057,14 @@
     }
   }
 
-  function setTraspasoProgressUi(processed, total, copied, replaced, errors) {
+  function setTraspasoProgressUi(processed, total, copied, replaced, errors, skipped) {
     var progressText = getEl('planifTraspasarProgressText');
     var progressTotal = getEl('planifTraspasarProgressTotal');
     var progressBar = getEl('planifTraspasarProgressBar');
     var copiadasEl = getEl('planifTraspasarCopiadas');
     var reemplazosEl = getEl('planifTraspasarReemplazos');
     var erroresEl = getEl('planifTraspasarErrores');
+    var omitidasEl = getEl('planifTraspasarOmitidas');
 
     var safeTotal = Math.max(0, Number(total) || 0);
     var safeProcessed = Math.max(0, Math.min(Number(processed) || 0, safeTotal));
@@ -2987,6 +3079,24 @@
     if (copiadasEl) copiadasEl.textContent = String(Math.max(0, Number(copied) || 0));
     if (reemplazosEl) reemplazosEl.textContent = String(Math.max(0, Number(replaced) || 0));
     if (erroresEl) erroresEl.textContent = String(Math.max(0, Number(errors) || 0));
+    if (omitidasEl) omitidasEl.textContent = String(Math.max(0, Number(skipped) || 0));
+  }
+
+  function obtenerCeldasFiltradasTraspaso(table) {
+    if (!table || typeof table.getRows !== 'function' || typeof table.getColumns !== 'function') return [];
+    var fields = table.getColumns().filter(function (col) {
+      return col.isVisible() && /^d_\d{4}-\d{2}-\d{2}$/.test(col.getField() || '');
+    }).map(function (col) { return col.getField(); });
+    var celdas = [];
+    table.getRows('active').forEach(function (row) {
+      var data = row.getData();
+      var agenteId = Number(data.agente_id);
+      if (!Number.isSafeInteger(agenteId) || agenteId <= 0) return;
+      fields.forEach(function (field) {
+        if (data[field]) celdas.push({ agente_id: agenteId, fecha: field.slice(2) });
+      });
+    });
+    return celdas;
   }
 
   async function abrirModalTraspasar() {
@@ -3001,6 +3111,7 @@
     var btnConfirm = getEl('planifTraspasarConfirmBtn');
     var btnCancel = getEl('planifTraspasarCancelBtn');
     var logDetalladoSwitch = getEl('planifTraspasarLogDetallado');
+    var sobrescribirSwitch = getEl('planifTraspasarSobrescribir');
 
     if (confirmPanel) confirmPanel.style.display = '';
     if (progressPanel) progressPanel.style.display = 'none';
@@ -3016,6 +3127,7 @@
     if (btnCancel) btnCancel.disabled = false;
     // @ts-ignore
     if (logDetalladoSwitch) logDetalladoSwitch.checked = false;
+    if (sobrescribirSwitch) sobrescribirSwitch.checked = false;
     resetTraspasoProgressUi();
 
     try {
@@ -3049,12 +3161,20 @@
     var btnConfirm = getEl('planifTraspasarConfirmBtn');
     var btnCancel = getEl('planifTraspasarCancelBtn');
     var logDetalladoSwitch = getEl('planifTraspasarLogDetallado');
+    var sobrescribirSwitch = getEl('planifTraspasarSobrescribir');
     if (btnConfirm && btnConfirm.dataset && btnConfirm.dataset.done === '1') {
       bootstrap.Modal.getOrCreateInstance(getEl('planifModalTraspasar')).hide();
       return;
     }
     // @ts-ignore
     var logDetallado = Boolean(logDetalladoSwitch && logDetalladoSwitch.checked);
+    var sobrescribir = Boolean(sobrescribirSwitch && sobrescribirSwitch.checked);
+    var celdas = obtenerCeldasFiltradasTraspaso(_planifTabulator);
+    if (!celdas.length) {
+      showAlert('No hay celdas con actividad que pasen los filtros del grid. No se realizó ningún traspaso.', 'warning');
+      return;
+    }
+    var versionId = state.activeVersionId;
 
     // @ts-ignore
     if (btnConfirm) btnConfirm.disabled = true;
@@ -3066,10 +3186,11 @@
 
     try {
       var apiClient = getPlanifApiClient();
-      var prep = await apiClient.traspasarCuadrantePrepare(state.activeVersionId, cuadranteId);
-      var total = Math.max(0, Number(prep.total) || 0);
-      var totalVersion = Math.max(0, Number(prep.total_version) || total);
-      var omitidas = Math.max(0, Number(prep.omitidas_fuera_cuadrante) || (totalVersion - total));
+      var total = celdas.length;
+      var omitidas = 0;
+      var omitidasExistentes = 0;
+      var coincidencias = 0;
+      var cambiadas = 0;
       var chunkSize = 1000;
       var processed = 0;
       var copied = 0;
@@ -3078,37 +3199,38 @@
       var chunkNum = 0;
 
       setTraspasoProgressUi(0, total, 0, 0, 0);
-      appendTraspasoLogLine('Inicio de traspaso al cuadrante ' + (prep.cuadrante && prep.cuadrante.nombre ? prep.cuadrante.nombre : '#' + cuadranteId), 'info');
-      if (omitidas > 0) {
-        appendTraspasoLogLine(
-          'Se omiten ' + omitidas + ' fila(s) por no estar dentro de las fechas del cuadrante.',
-          'warning'
-        );
-      }
-
-      if (total === 0) {
-        setTraspasoResultado('No hay filas para copiar: ninguna fecha de la versión coincide con el cuadrante seleccionado.', 'warning');
-        showAlert('No hay fechas coincidentes con el cuadrante. No se realizaron inserciones.', 'warning');
-        appendTraspasoLogLine('Finalizado sin inserciones (0 filas coincidentes).', 'warning');
-        marcarBotonTraspasoTerminado(btnConfirm, btnCancel);
-        return;
-      }
+      appendTraspasoLogLine('Inicio de traspaso al cuadrante #' + cuadranteId, 'info');
 
       for (var offset = 0; offset < total; offset += chunkSize) {
         chunkNum += 1;
+        var lote = celdas.slice(offset, offset + chunkSize);
+        var prep = await apiClient.traspasarCuadrantePrepare(versionId, cuadranteId, lote, sobrescribir);
+        var totalLote = Math.max(0, Number(prep.total) || 0);
+        coincidencias += totalLote;
+        omitidas += Math.max(0, Number(prep.omitidas_fuera_cuadrante) || 0);
+        cambiadas += Math.max(0, lote.length - (Number(prep.total_version) || 0));
+        if (!totalLote) {
+          processed += lote.length;
+          setTraspasoProgressUi(processed, total, copied, replaced, errors, omitidasExistentes);
+          continue;
+        }
         var partial = await apiClient.traspasarCuadranteChunk(
-          state.activeVersionId,
+          versionId,
           cuadranteId,
-          offset,
-          chunkSize
+          0,
+          chunkSize,
+          lote,
+          sobrescribir
         );
 
-        processed += Number(partial.procesadas || 0);
+        processed += lote.length;
         copied += Number(partial.copiadas || 0);
         replaced += Number(partial.reemplazadas || 0);
         errors += Number(partial.errores || 0);
+        omitidasExistentes += Number(partial.omitidas_existentes || 0);
+        cambiadas += Math.max(0, totalLote - Number(partial.procesadas || 0));
 
-        setTraspasoProgressUi(processed, total, copied, replaced, errors);
+        setTraspasoProgressUi(processed, total, copied, replaced, errors, omitidasExistentes);
 
         if (partial.borrador_cuadrante && partial.borrador_cuadrante.created) {
           appendTraspasoLogLine(
@@ -3131,6 +3253,8 @@
             ' copiadas, +' +
             (Number(partial.reemplazadas || 0)) +
             ' reemplazos, +' +
+            (Number(partial.omitidas_existentes || 0)) +
+            ' existentes omitidas, +' +
             (Number(partial.errores || 0)) +
             ' errores. Progreso ' +
             processed +
@@ -3180,18 +3304,23 @@
         }
       }
 
-      setTraspasoProgressUi(total, total, copied, replaced, errors);
+      setTraspasoProgressUi(total, total, copied, replaced, errors, omitidasExistentes);
       appendTraspasoLogLine('Proceso finalizado.', 'info');
 
       setTraspasoResultado(
-        'Traspaso finalizado. Copiadas: ' + copied + ', reemplazos: ' + replaced + ', errores: ' + errors +
-          (omitidas > 0 ? ', omitidas fuera de cuadrante: ' + omitidas : '') + '.',
-        errors ? 'warning' : 'success'
+        (coincidencias ? 'Traspaso finalizado. ' : 'No hay filas coincidentes. ') + 'Copiadas: ' + copied + ', reemplazos: ' + replaced + ', existentes omitidas: ' + omitidasExistentes + ', errores: ' + errors +
+          (omitidas > 0 ? ', omitidas fuera de cuadrante: ' + omitidas : '') +
+          (cambiadas ? ', celdas cambiadas o inexistentes: ' + cambiadas : '') + '.',
+        errors || cambiadas || !coincidencias ? 'warning' : 'success'
       );
 
+      if (cambiadas) {
+        appendTraspasoLogLine(cambiadas + ' celda(s) cambiaron o dejaron de existir durante el traspaso.', 'warning');
+      }
+
       showAlert(
-        'Traspaso completado. Copiadas: ' + copied + ', reemplazos: ' + replaced + ', errores: ' + errors + '.',
-        errors ? 'warning' : 'success'
+        'Traspaso completado. Copiadas: ' + copied + ', reemplazos: ' + replaced + ', existentes omitidas: ' + omitidasExistentes + ', errores: ' + errors + '.',
+        errors || cambiadas || !coincidencias ? 'warning' : 'success'
       );
 
       marcarBotonTraspasoTerminado(btnConfirm, btnCancel);
@@ -3490,6 +3619,7 @@
       })
     );
     state.gridFilterAgentes = idsSet;
+    actualizarTextoFechasContinuas();
     renderGrid();
     showAlert(
       sinActividad.length +
@@ -3501,6 +3631,9 @@
   function limpiarFiltroGrid() {
     state.gridFilterAgentes = null;
     state.selectedActividadIds.clear();
+    var switchContinuas = getEl('planifFechasContinuas');
+    if (switchContinuas) switchContinuas.value = '0';
+    actualizarTextoFechasContinuas();
     var buscarAct = getEl('planifActividadBuscar');
     if (buscarAct) {
       // @ts-ignore
@@ -3662,6 +3795,7 @@
         // @ts-ignore
         state.activeVersionId = Number(this.value) || null;
         state.gridFilterAgentes = null;
+        actualizarTextoFechasContinuas();
         if (state.activeVersionId) cargarAsignaciones(state.activeVersionId);
         else renderGrid();
       });
@@ -3789,6 +3923,11 @@
     });
 
     // Buscador y checks de actividades
+    var switchContinuas = getEl('planifFechasContinuas');
+    if (switchContinuas) switchContinuas.addEventListener('change', function () {
+      var buscar = getEl('planifActividadBuscar');
+      renderActividadFiltroList(buscar ? buscar.value : '');
+    });
     var buscarAct = getEl('planifActividadBuscar');
     if (buscarAct)
       buscarAct.addEventListener('input', function () {

@@ -2,6 +2,7 @@
 
 const service = require('../services/planificacion.service');
 const ApiError = require('../utils/ApiError');
+const { DateTime } = require('luxon');
 
 function toPlanPublic(plan) {
   if (!plan || typeof plan !== 'object') return plan;
@@ -170,15 +171,53 @@ exports.aprobar = async (req, res, next) => {
 // ─────────────────────────────────────────────
 // POST /api/planificacion/versiones/:versionId/traspasar-cuadrante
 // ─────────────────────────────────────────────
+exports.listarCuadrantesActivos = async (req, res, next) => {
+  try {
+    res.json({ ok: true, data: await service.listarCuadrantesActivos(req.arsId) });
+  } catch (err) {
+    next(new ApiError(400, err.message, err));
+  }
+};
+
 exports.traspasarCuadrante = async (req, res, next) => {
   try {
     const { versionId } = req.params;
     const body = req.body || {};
-    const modo = String(body.modo || '').trim().toLowerCase() || 'prepare';
+    const modo = String(body.modo || '').trim().toLowerCase() || (body.celdas === undefined ? 'prepare' : '');
     const cuadranteId = Number(body.cuadrante_id);
 
-    if (!Number.isInteger(cuadranteId) || cuadranteId <= 0) {
+    if (!Number.isInteger(Number(versionId)) || Number(versionId) <= 0 || !Number.isInteger(cuadranteId) || cuadranteId <= 0) {
       return next(new ApiError(400, 'cuadrante_id inválido'));
+    }
+    if (body.sobrescribir !== undefined && typeof body.sobrescribir !== 'boolean') {
+      return next(new ApiError(400, 'sobrescribir debe ser booleano'));
+    }
+    if (body.sobrescribir !== undefined && body.celdas === undefined) {
+      return next(new ApiError(400, 'Falta la selección de celdas'));
+    }
+    if (modo === 'chunk' && (body.offset == null || body.limit == null ||
+        String(body.offset).trim() === '' || String(body.limit).trim() === '' ||
+        !Number.isSafeInteger(Number(body.offset)) || Number(body.offset) < 0 ||
+        !Number.isSafeInteger(Number(body.limit)) || Number(body.limit) < 1 || Number(body.limit) > 2000)) {
+      return next(new ApiError(400, 'Paginación inválida'));
+    }
+    if (body.celdas !== undefined) {
+      const keys = new Set();
+      if (!Array.isArray(body.celdas) || !body.celdas.length || body.celdas.length > 1000 ||
+          body.celdas.some((c) => {
+            if (!c || !Number.isSafeInteger(c.agente_id) || c.agente_id <= 0 ||
+                typeof c.fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(c.fecha) ||
+                !DateTime.fromISO(c.fecha).isValid) return true;
+            const key = c.agente_id + ':' + c.fecha;
+            if (keys.has(key)) return true;
+            keys.add(key);
+            return false;
+          })) return next(new ApiError(400, 'celdas inválidas o vacías'));
+      const offset = body.offset === undefined ? 0 : Number(body.offset);
+      const limit = body.limit === undefined ? 1000 : Number(body.limit);
+      if (modo === 'chunk' && (offset !== 0 || !Number.isInteger(limit) || limit < body.celdas.length || limit > 1000)) {
+        return next(new ApiError(400, 'Paginación inválida para celdas explícitas'));
+      }
     }
 
     let result;
@@ -187,6 +226,7 @@ exports.traspasarCuadrante = async (req, res, next) => {
         versionId: Number(versionId),
         cuadranteId,
         arsId: req.arsId,
+        celdas: body.celdas,
       });
     } else if (modo === 'chunk') {
       result = await service.traspasarCuadranteChunk({
@@ -196,6 +236,8 @@ exports.traspasarCuadrante = async (req, res, next) => {
         userId: req.user.id,
         offset: body.offset,
         limit: body.limit,
+        celdas: body.celdas,
+        sobrescribir: body.sobrescribir,
       });
     } else {
       return next(new ApiError(400, 'modo inválido'));

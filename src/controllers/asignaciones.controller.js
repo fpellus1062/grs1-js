@@ -812,6 +812,18 @@ exports.exportarInformeAgentesActividades = async (req, res, next) => {
       const parsed = Number(value);
       if (/^\d+:(?:c\d+|p\d+_\d+):\d+$/.test(key) && Number.isInteger(parsed)) ajustes[key] = parsed;
     });
+    // Solo las filas visibles en Tabulator (filtradas y ordenadas), en su mismo orden
+    if (Array.isArray(req.body && req.body.agente_ids)) {
+      const rowsById = new Map((data.rows || []).map((row) => [Number(row.agente_id), row]));
+      const seen = new Set();
+      data.rows = [];
+      req.body.agente_ids.forEach((id) => {
+        const key = Number(id);
+        if (seen.has(key) || !rowsById.has(key)) return;
+        seen.add(key);
+        data.rows.push(rowsById.get(key));
+      });
+    }
     await informeAgentesActividadesExcelService.exportar(res, data, ajustes);
   } catch (error) {
     if (!res.headersSent) {
@@ -892,12 +904,13 @@ exports.exportarResumenActividades = async (req, res, next) => {
 
 exports.exportarCuadrante = async (req, res, next) => {
   try {
-    const { anio, mes, borrador_id, nombre_borrador, modo, fechas, formato } =
+    const { anio, mes, borrador_id, cuadrante_id, nombre_borrador, modo, fechas, formato } =
       req.query;
     const payload = {
       anio: Number(anio),
       mes: Number(mes),
       borrador_id: borrador_id ? Number(borrador_id) : null,
+      cuadrante_id: cuadrante_id ? Number(cuadrante_id) : null,
       nombreBorrador: nombre_borrador || null,
       modo: modo || 'normal',
       fechas: fechas ? String(fechas).split(',').filter(Boolean) : [],

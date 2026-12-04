@@ -177,7 +177,19 @@
 
         <div id="planCuadFormAlert" class="mb-2"></div>
         <div id="planCuadPreviewInfo" class="small text-muted mb-1"></div>
-        <div id="planCuadFormPreview" class="p-2 border rounded bg-light"></div>
+        <div class="d-flex flex-wrap align-items-start gap-3 p-2 border rounded bg-light">
+          <div id="planCuadFormPreview"></div>
+          <div class="flex-grow-1 d-flex justify-content-center pt-1">
+            <span
+              id="planCuadFestivosAviso"
+              class="badge d-inline-flex align-items-center gap-2 text-wrap text-start fw-semibold"
+              style="background: #ef9a9a; color: #5f1111; font-size: 0.8rem; max-width: 260px; padding: 0.6rem 0.75rem"
+            >
+              <i class="bi bi-exclamation-triangle-fill fs-6"></i>
+              <span>Recuerde revisar los festivos antes de "Guardar"</span>
+            </span>
+          </div>
+        </div>
       </div>
       <div class="modal-footer py-2">
         <button

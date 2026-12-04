@@ -1949,7 +1949,7 @@
     if (button) button.disabled = true;
     aaError(null);
     try {
-      const rows = stateAA.table.getData();
+      const rows = stateAA.table.getData('active');
       const ajustes = {};
       rows.forEach((row) => {
         (stateAA.report.cuadrantes || []).forEach((cuadrante) => {
@@ -1970,6 +1970,7 @@
           solo_pernoctas: stateAA.report.periodo.solo_pernoctas,
           grupo_ids: selectedIdsAA('aaGrupo'),
           actividad_ids: selectedIdsAA('aaActividades'),
+          agente_ids: rows.map((row) => row.agente_id),
           ajustes,
         }),
       });

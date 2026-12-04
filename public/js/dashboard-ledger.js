@@ -195,10 +195,11 @@
       .trim()
       .replace(',', '.');
     let dias = Number(normalized);
-    if (!Number.isFinite(dias) || dias === 0) {
-      throw new Error('Línea ' + lineNumber + ': Días debe ser distinto de 0');
+    let rounded = Number(dias.toFixed(2));
+    if (!Number.isFinite(dias) || dias <= 0 || rounded <= 0) {
+      throw new Error('Línea ' + lineNumber + ': Días debe ser mayor que 0');
     }
-    return Number(dias.toFixed(2));
+    return rounded;
   }
 
   function parseMovimientosImportCsv(text) {
@@ -222,13 +223,14 @@
     let headers = splitCsvLine(lines[0], delimiter).map(normalizeCsvHeaderName);
     let fechaIdx = headers.indexOf('fecha');
     let tipIdx = headers.indexOf('tip');
+    let tipoIdx = headers.indexOf('tipo');
     let diasIdx = headers.indexOf('dias');
     let obsIdx = headers.indexOf('observaciones');
     if (obsIdx < 0) obsIdx = headers.indexOf('observacion');
 
-    if (fechaIdx < 0 || tipIdx < 0 || diasIdx < 0) {
+    if (fechaIdx < 0 || tipIdx < 0 || tipoIdx < 0 || diasIdx < 0) {
       throw new Error(
-        'El CSV debe incluir las columnas obligatorias: Fecha, TIP, Dias.'
+        'El CSV debe incluir las columnas obligatorias: Fecha, TIP, Tipo, Dias.'
       );
     }
 
@@ -238,6 +240,10 @@
       let row = splitCsvLine(lines[i], delimiter);
       let tip = String(row[tipIdx] || '').trim().toUpperCase();
       let fecha = normalizeImportDate(row[fechaIdx], lineNumber);
+      let tipo = String(row[tipoIdx] || '').trim().toLowerCase();
+      if (tipo !== 'devengo' && tipo !== 'descanso') {
+        throw new Error('Línea ' + lineNumber + ': Tipo debe ser Devengo o Descanso');
+      }
       let dias = parseImportDias(row[diasIdx], lineNumber);
       let observaciones = obsIdx >= 0 ? String(row[obsIdx] || '').trim() : '';
 
@@ -249,6 +255,7 @@
         line: lineNumber,
         fecha: fecha,
         tip: tip,
+        tipo_movimiento: tipo,
         dias: dias,
         observaciones: observaciones,
       });
@@ -538,11 +545,29 @@
     }
     await ensureAjusteActividadesLoaded();
     let dateInput = getInputElement('ledgerAjusteFecha');
-    if (dateInput && !dateInput.value) {
-      let dt = window.luxon && window.luxon.DateTime ? window.luxon.DateTime : null;
-      dateInput.value = dt
-        ? dt.now().setZone('Europe/Madrid').toISODate()
-        : new Date().toISOString().slice(0, 10);
+    if (dateInput) {
+      let fechaMax = '';
+      try {
+        let res = await fetch(
+          '/api/asignaciones-reglas/ledger-ultima-fecha?agente_ids=' +
+            encodeURIComponent(Array.from(st.ajusteSelected).join(',')),
+          { headers: getHeaders(false), cache: 'no-store' }
+        );
+        if (res.ok) {
+          let json = await res.json();
+          fechaMax = String((json && json.fecha) || '').slice(0, 10);
+        }
+      } catch (_err) {
+        // sin conexión o error: se usa la fecha actual
+      }
+      if (fechaMax) {
+        dateInput.value = fechaMax;
+      } else if (!dateInput.value) {
+        let dt = window.luxon && window.luxon.DateTime ? window.luxon.DateTime : null;
+        dateInput.value = dt
+          ? dt.now().setZone('Europe/Madrid').toISODate()
+          : new Date().toISOString().slice(0, 10);
+      }
     }
     if (window.bootstrap && window.bootstrap.Modal) {
       window.bootstrap.Modal.getOrCreateInstance(modalEl).show();

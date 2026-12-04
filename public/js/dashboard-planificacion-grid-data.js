@@ -17,6 +17,7 @@
     var escapeHtml = deps.escapeHtml;
     var buildContextMenu = deps.buildContextMenu;
     var getFestivosSet = deps.getFestivosSet;
+    var getCuadrantesPorFecha = deps.getCuadrantesPorFecha || function () { return new Map(); };
     var getGridFilterAgentes = deps.getGridFilterAgentes;
     var meses = deps.meses || [];
 
@@ -126,6 +127,7 @@
       var DIAS_SEMANA = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
       var grupos = [];
       var festivosSet = getFestivosSet();
+      var cuadrantesPorFecha = getCuadrantesPorFecha();
 
       fechas.forEach(function (dt) {
         var key = dt.year + '-' + dt.month;
@@ -139,15 +141,21 @@
         var esFinde = dt.weekday >= 6;
         var iso = dt.toISODate();
         var esFestivo = festivosSet.has(iso);
+        var nombresCuadrantes = cuadrantesPorFecha.get(iso) || [];
+        var esCuadrante = nombresCuadrantes.length > 0;
+        var headerTitle = escapeHtml(iso + (esFestivo ? ' · Festivo' : '') +
+          (esCuadrante ? ' · ' + nombresCuadrantes.join(', ') : ''));
         var field = 'd_' + iso;
-        var headerStyle = esFestivo
+        var headerStyle = esCuadrante
+          ? 'background:#c9e6d3;'
+          : esFestivo
           ? 'background:#ffebee;'
           : esFinde
             ? 'background:#fff8e1;'
             : '';
         grupos[grupos.length - 1].columns.push({
           title:
-            '<div style="' +
+            '<div aria-label="' + headerTitle + '" title="' + headerTitle + '" style="' +
             headerStyle +
             'line-height:1.1;font-size:.67rem">' +
             '<div>' +
@@ -160,7 +168,11 @@
               ? '<div style="color:#c62828;font-size:.55rem">●</div>'
               : '') +
             '</div>',
-          titleFormatter: 'html',
+          titleFormatter: function (cell) {
+            var element = cell.getColumn().getElement();
+            if (element && headerStyle) element.style.backgroundColor = esCuadrante ? '#c9e6d3' : esFestivo ? '#ffebee' : '#fff8e1';
+            return cell.getValue();
+          },
           field: field,
           minWidth: 34,
           hozAlign: 'center',

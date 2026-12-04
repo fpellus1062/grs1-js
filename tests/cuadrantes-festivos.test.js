@@ -46,7 +46,8 @@ function holidays(days) {
 }
 
 test('vista previa, creación y edición estructural eligen los mismos festivos', async (t) => {
-  t.mock.method(db, 'query', async (sql, params) => assertHolidayQuery(sql, params));
+  t.mock.method(db, 'query', async (sql, params) =>
+    sql.includes('FROM cuadrantes_planificacion') ? { rows: [] } : assertHolidayQuery(sql, params));
   let insertedDays = [];
   const client = {
     release() {},

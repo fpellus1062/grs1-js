@@ -155,6 +155,17 @@
     return { min: keys[0], max: keys[keys.length - 1] };
   }
 
+  function updateAsigFechasContinuasLabel() {
+    let label = document.getElementById('asigActividadFilterFechasContinuasLabel');
+    if (!label) return;
+    label.textContent = 'Fechas continuas';
+  }
+
+  function parseDiasContinuos(value) {
+    let n = Math.floor(Number(value));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
   function syncAsigActividadDateInputs(fechaInicioEl, fechaFinEl) {
     let range = ensureAsigActividadDateRangeState();
     let bounds = getAsigCuadranteDateBounds();
@@ -208,7 +219,10 @@
       ' · Rango fecha: ' +
       (hasDateRange
         ? (range.inicio || '...') + ' → ' + (range.fin || '...')
-        : 'No');
+        : 'No') +
+      (app.asignacionesState.actividadFechasContinuas > 0
+        ? ' · ' + app.asignacionesState.actividadFechasContinuas + ' días consecutivos'
+        : '');
   }
 
   function renderAsigActividadFilterList(filtro) {
@@ -257,13 +271,17 @@
 
     // Entrada fija "Sin Actividad" (sentinel -1): siempre visible en la cabecera del panel
     let sinActChecked = selected.indexOf(-1) !== -1 ? ' checked' : '';
+    let continuasEl = document.getElementById('asigActividadFilterFechasContinuas');
     let sinActividadHtml =
       '<label class="asig-act-filter-item asig-act-filter-item--special">' +
       '<input type="checkbox" class="form-check-input asig-act-filter-chk" data-id="-1"' + sinActChecked + '>' +
       '<span class="asig-act-filter-dot" style="background:#dee2e6;border:1px solid #adb5bd"></span>' +
       '<span class="asig-act-filter-body">' +
       '<span class="asig-act-filter-head">' +
-      '<span class="asig-act-filter-title fst-italic">Sin Actividad (algún día)</span>' +
+      '<span class="asig-act-filter-title fst-italic">Sin Actividad' +
+      (continuasEl instanceof HTMLInputElement && parseDiasContinuos(continuasEl.value) > 0
+        ? ' (' + parseDiasContinuos(continuasEl.value) + ' días seguidos)'
+        : ' (algún día)') + '</span>' +
       '</span>' +
       '</span>' +
       '</label>';
@@ -839,6 +857,10 @@
             anio: String(periodo.anio),
             mes: String(periodo.mes),
           });
+          let cuadrante = app.asignacionesState.cuadranteSeleccionado;
+          if (cuadrante && cuadrante.id) {
+            params.set('cuadrante_id', String(cuadrante.id));
+          }
           if (borrId) {
             params.set('borrador_id', String(borrId));
             let borrador = (app.asignacionesState.borradores || []).find(
@@ -1639,6 +1661,26 @@
       return;
     }
 
+    // Solo la última carga solicitada puede pintar el grid: varias rutas
+    // (navegación, cuadrante, borrador, recargas) pueden solapar peticiones.
+    let loadSeq = (app.asignacionesState._cuadranteLoadSeq || 0) + 1;
+    app.asignacionesState._cuadranteLoadSeq = loadSeq;
+    let isStaleLoad = function () {
+      return app.asignacionesState._cuadranteLoadSeq !== loadSeq;
+    };
+    // Destruye la tabla antes de sustituir el contenedor, para no dejar una
+    // instancia de Tabulator huérfana apuntando a un DOM ya borrado.
+    let disposeGrid = function () {
+      if (!_.tabulator) return;
+      _.tabulatorReady = false;
+      try {
+        _.tabulator.destroy();
+      } catch (e) {
+        console.warn('[Asignaciones] Error al destruir el grid:', e);
+      }
+      _.tabulator = null;
+    };
+
     app.asignacionesState.anio = periodo.anio;
     app.asignacionesState.mes = periodo.mes;
 
@@ -1652,12 +1694,14 @@
         'warning'
       );
       let emptyContainer = document.getElementById('asigGridContainer');
+      disposeGrid();
       if (emptyContainer) {
         emptyContainer.innerHTML =
           '<div class="text-center text-muted py-4">Seleccione un cuadrante para cargar el calendario de asignaciones.</div>';
       }
       app.asignacionesState.cuadrante = null;
       app.asignacionesState.cuadranteDays = [];
+      updateAsigFechasContinuasLabel();
       _.refreshMetaResumenFromState();
       return;
     }
@@ -1673,6 +1717,7 @@
     });
 
     let container = document.getElementById('asigGridContainer');
+    disposeGrid();
     if (container)
       container.innerHTML =
         '<div class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2" role="status"></div>Cargando cuadrante...</div>';
@@ -1758,6 +1803,8 @@
           return { key: p.key, data: json };
         })
       );
+
+      if (isStaleLoad()) return;
 
       let selectedKey = _.periodoKey(periodo.anio, periodo.mes);
       let selected = responses.find(function (r) {
@@ -1845,8 +1892,11 @@
         _.updateFuenteAlineacionBadge();
       }
       _.renderGridTabulator(merged, periodo.anio, periodo.mes);
+      updateAsigFechasContinuasLabel();
     } catch (e) {
+      if (isStaleLoad()) return;
       _.showAlert(e.message, 'danger');
+      disposeGrid();
       if (container)
         container.innerHTML =
           '<div class="text-center text-danger py-4">Error al cargar cuadrante</div>';
@@ -1992,6 +2042,11 @@
       let actFilterListEl = document.getElementById('asigActividadFilterList');
       let actFilterApplyEl = document.getElementById('asigActividadFilterApply');
       let actFilterClearEl = document.getElementById('asigActividadFilterClear');
+      let actFilterContinuasElRaw = document.getElementById('asigActividadFilterFechasContinuas');
+      let actFilterContinuasEl =
+        actFilterContinuasElRaw instanceof HTMLInputElement
+          ? actFilterContinuasElRaw
+          : null;
       let actFilterFechaInicioElRaw = document.getElementById('asigActividadFilterFechaInicio');
       let actFilterFechaInicioEl =
         actFilterFechaInicioElRaw instanceof HTMLInputElement
@@ -2086,6 +2141,8 @@
           };
           app.asignacionesState.actividadFechaInicio = '';
           app.asignacionesState.actividadFechaFin = '';
+          app.asignacionesState.actividadFechasContinuas = 0;
+          updateAsigFechasContinuasLabel();
           app.asignacionesState.columnFilterFocus = null;
           // @ts-ignore
           if (searchEl) searchEl.value = '';
@@ -2093,13 +2150,17 @@
           if (actFilterSearchEl) actFilterSearchEl.value = '';
           if (actFilterFechaInicioEl) actFilterFechaInicioEl.value = '';
           if (actFilterFechaFinEl) actFilterFechaFinEl.value = '';
+          if (actFilterContinuasEl) actFilterContinuasEl.value = '0';
           renderAsigActividadFilterList('');
           if (typeof _.clearAsigSelection === 'function') _.clearAsigSelection();
-          if (_.tabulator) {
+          if (_.tabulator && _.tabulatorReady) {
             _.tabulator.clearHeaderFilter();
             if (typeof _.applyAsigAdvancedFilters === 'function')
               _.applyAsigAdvancedFilters();
             else _.tabulator.clearFilter();
+          } else if (_.tabulator) {
+            // Tabla en construcción: los filtros se aplican en tableBuilt
+            _.pendingAdvancedFilters = true;
           } else {
             _.updateSearchSummary(0, 0);
           }
@@ -2145,6 +2206,13 @@
         });
       }
 
+      if (actFilterContinuasEl && actFilterContinuasEl.dataset.bound !== '1') {
+        actFilterContinuasEl.dataset.bound = '1';
+        actFilterContinuasEl.addEventListener('change', function () {
+          renderAsigActividadFilterList(actFilterSearchEl ? actFilterSearchEl.value || '' : '');
+        });
+      }
+
       if (actFilterApplyEl && actFilterApplyEl.dataset.bound !== '1') {
         actFilterApplyEl.dataset.bound = '1';
         actFilterApplyEl.addEventListener('click', function () {
@@ -2160,6 +2228,10 @@
           }
           app.asignacionesState.actividadFechaInicio = fechaInicio;
           app.asignacionesState.actividadFechaFin = fechaFin;
+          app.asignacionesState.actividadFechasContinuas = parseDiasContinuos(
+            actFilterContinuasEl ? actFilterContinuasEl.value : 0
+          );
+          updateAsigFechasContinuasLabel();
           syncAsigActividadDateInputs(actFilterFechaInicioEl, actFilterFechaFinEl);
           updateAsigActividadFilterCount();
           if (typeof _.clearAsigSelection === 'function') _.clearAsigSelection();
@@ -2175,10 +2247,13 @@
           app.asignacionesState.selectedActividadIds = [];
           app.asignacionesState.actividadFechaInicio = '';
           app.asignacionesState.actividadFechaFin = '';
+          app.asignacionesState.actividadFechasContinuas = 0;
+          updateAsigFechasContinuasLabel();
           // @ts-ignore
           if (actFilterSearchEl) actFilterSearchEl.value = '';
           if (actFilterFechaInicioEl) actFilterFechaInicioEl.value = '';
           if (actFilterFechaFinEl) actFilterFechaFinEl.value = '';
+          if (actFilterContinuasEl) actFilterContinuasEl.value = '0';
           renderAsigActividadFilterList('');
           if (typeof _.clearAsigSelection === 'function') _.clearAsigSelection();
           if (_.tabulator && typeof _.applyAsigAdvancedFilters === 'function') {
@@ -2217,6 +2292,7 @@
 
       // Render inicial del selector de actividades.
       syncAsigActividadDateInputs(actFilterFechaInicioEl, actFilterFechaFinEl);
+      if (actFilterContinuasEl) actFilterContinuasEl.value = String(parseDiasContinuos(app.asignacionesState.actividadFechasContinuas));
       // @ts-ignore
       renderAsigActividadFilterList(actFilterSearchEl ? actFilterSearchEl.value : '');
 

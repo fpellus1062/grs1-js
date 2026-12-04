@@ -87,17 +87,23 @@
                 </ul>
                 <h6 class="fw-bold text-primary mt-3">Importar:</h6>
                 <p class="mb-0">
-                    Podemos importar movimientos de devengo o disfrute desde un fichero CSV, para carga inicial o
+                    Podemos importar movimientos de devengo o descanso desde un fichero CSV, para carga inicial o
                     ajustes masivos. Los días indicados se añadirán o restarán al saldo del agente en la fecha del
                     movimiento. Las columnas del fichero serán:
                 </p>
                 <ul class="small">
                     <li><strong>Fecha</strong>: Día del movimiento.</li>
                     <li><strong>TIP</strong>: TIP del Agente.</li>
-                    <li><strong>Tipo</strong>: Tipo de movimiento "Devengo" o "Disfrute".</li>
-                    <li><strong>Días</strong>: Días aplicados siempre positivos.</li>
-                    <li><strong>Observaciones</strong>: Motivo del Ajuste.</li>
+                    <li><strong>Tipo</strong>: "Devengo" suma días; "Descanso" los resta, como en el ajuste manual.</li>
+                    <li><strong>Días</strong>: Cantidad positiva; se redondea a dos decimales.</li>
+                    <li><strong>Observaciones</strong>: Motivo del ajuste, opcional.</li>
                 </ul>
+                <p class="small">El CSV debe incluir cabecera y usar punto y coma o coma como separador.
+                    Por ejemplo:</p>
+                <pre class="small">Fecha;TIP;Tipo;Dias;Observaciones
+2027-01-15;A14559I;Devengo;2;Ajuste inicial
+2027-01-20;B32399W;Descanso;1,5;Ajuste manual</pre>
+                <p class="small">Cada importación añade movimientos nuevos; importar el mismo fichero dos veces los duplica.</p>
                 <h6 class="fw-bold text-primary mt-3">Exportar:</h6>
                 <p class="mb-0">
                     Podemos exportar movimientos de devengo o disfrute a un fichero CSV, para análisis o respaldo.

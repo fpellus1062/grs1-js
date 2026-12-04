@@ -954,17 +954,32 @@ exports.aprobarConComentario = async ({ versionId, userId, comentario }) => {
 
 // ─────────────────────────────────────────────────────────────
 // 7c. Traspasar versión al cuadrante activo (chunked)
-//     Regla: si existe (agente+fecha) en cuadrante, borrar e insertar de nuevo.
 // ─────────────────────────────────────────────────────────────
-async function getTraspasoCuadranteContext(client, { versionId, cuadranteId, arsId }) {
+exports.listarCuadrantesActivos = async (arsId) => {
+  const { rows } = await db.query(
+    `SELECT cp.id, cp.nombre, cp.estado, cp.anio_referencia, cp.mes_referencia,
+            COALESCE(array_agg(to_char(cpd.fecha, 'YYYY-MM-DD') ORDER BY cpd.fecha)
+              FILTER (WHERE cpd.fecha IS NOT NULL), ARRAY[]::text[]) AS fechas
+       FROM cuadrantes_planificacion cp
+       LEFT JOIN cuadrantes_planificacion_dias cpd ON cpd.cuadrante_id = cp.id
+      WHERE cp.ars_unidad_id = $1 AND lower(cp.estado) = 'activo'
+      GROUP BY cp.id
+      ORDER BY cp.anio_referencia, cp.mes_referencia, cp.id`,
+    [arsId]
+  );
+  return rows;
+};
+
+async function getTraspasoCuadranteContext(client, { versionId, cuadranteId, arsId, celdas }) {
   const versionRes = await client.query(
     `SELECT pbv.id AS version_id,
             pbv.borrador_id,
             pb.plan_id
        FROM plan_borrador_version pbv
        JOIN plan_borrador pb ON pb.id = pbv.borrador_id
-      WHERE pbv.id = $1`,
-    [versionId]
+       JOIN plan p ON p.id_plan = pb.plan_id
+      WHERE pbv.id = $1 AND p.ars_unidad_id = $2`,
+    [versionId, arsId]
   );
   if (!versionRes.rows.length) {
     throw new Error('Versión no encontrada');
@@ -992,16 +1007,22 @@ async function getTraspasoCuadranteContext(client, { versionId, cuadranteId, ars
          ON cpd.cuadrante_id = $2
         AND cpd.fecha::date = pba.fecha::date
       WHERE pba.version_id = $1
-        AND pba.actividad_id IS NOT NULL`,
-    [versionId, cuadranteId]
+        AND pba.actividad_id IS NOT NULL
+        AND ($3::jsonb IS NULL OR EXISTS (
+          SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS sel(agente_id int, fecha date)
+           WHERE sel.agente_id = pba.agente_id AND sel.fecha = pba.fecha::date))`,
+    [versionId, cuadranteId, celdas === undefined ? null : JSON.stringify(celdas)]
   );
 
   const totalVersionRes = await client.query(
     `SELECT COUNT(*)::int AS total
        FROM plan_borrador_asignacion pba
       WHERE pba.version_id = $1
-        AND pba.actividad_id IS NOT NULL`,
-    [versionId]
+        AND pba.actividad_id IS NOT NULL
+        AND ($2::jsonb IS NULL OR EXISTS (
+          SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS sel(agente_id int, fecha date)
+           WHERE sel.agente_id = pba.agente_id AND sel.fecha = pba.fecha::date))`,
+    [versionId, celdas === undefined ? null : JSON.stringify(celdas)]
   );
 
   const totalEnCuadrante = Number(totalRes.rows[0] && totalRes.rows[0].total) || 0;
@@ -1167,13 +1188,14 @@ async function ensureCuadranteBorradorExists(client, {
   }
 }
 
-exports.traspasarCuadrantePrepare = async ({ versionId, cuadranteId, arsId }) => {
+exports.traspasarCuadrantePrepare = async ({ versionId, cuadranteId, arsId, celdas }) => {
   const client = await db.connect();
   try {
     const ctx = await getTraspasoCuadranteContext(client, {
       versionId,
       cuadranteId,
       arsId,
+      celdas,
     });
 
     return {
@@ -1203,6 +1225,8 @@ exports.traspasarCuadranteChunk = async ({
   userId,
   offset,
   limit,
+  celdas,
+  sobrescribir = true,
 }) => {
   const client = await db.connect();
   try {
@@ -1212,6 +1236,7 @@ exports.traspasarCuadranteChunk = async ({
       versionId,
       cuadranteId,
       arsId,
+      celdas,
     });
 
     const safeOffset = Math.max(0, Number(offset) || 0);
@@ -1247,10 +1272,13 @@ exports.traspasarCuadranteChunk = async ({
          LEFT JOIN agentes ag ON ag.id = pba.agente_id
         WHERE pba.version_id = $1
           AND pba.actividad_id IS NOT NULL
+          AND ($5::jsonb IS NULL OR EXISTS (
+            SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS sel(agente_id int, fecha date)
+             WHERE sel.agente_id = pba.agente_id AND sel.fecha = pba.fecha::date))
         ORDER BY pba.fecha ASC, pba.agente_id ASC, pba.id ASC
         OFFSET $3
         LIMIT $4`,
-      [versionId, cuadranteId, safeOffset, safeLimit]
+      [versionId, cuadranteId, safeOffset, safeLimit, celdas === undefined ? null : JSON.stringify(celdas)]
     );
 
     const rows = rowsRes.rows;
@@ -1264,6 +1292,7 @@ exports.traspasarCuadranteChunk = async ({
         procesadas: 0,
         copiadas: 0,
         reemplazadas: 0,
+        omitidas_existentes: 0,
         errores: 0,
         borrador_cuadrante: cuadranteBorrador,
         detalles: [],
@@ -1272,7 +1301,7 @@ exports.traspasarCuadranteChunk = async ({
 
     const esPernocta = (row) =>
       String(row.actividad_disponible || '').trim().toLowerCase() === 'pernocta';
-    if (rows.some(esPernocta)) {
+    if (sobrescribir && rows.some(esPernocta)) {
       const turnoPernoctaRes = await client.query(
         'SELECT id_turno FROM turnos WHERE id_turno = $1 AND baja_at IS NULL',
         [99999]
@@ -1282,7 +1311,7 @@ exports.traspasarCuadranteChunk = async ({
       }
     }
 
-    const defaultTurnoId = await resolveDefaultTurnoId(client);
+    let defaultTurnoId = sobrescribir ? await resolveDefaultTurnoId(client) : null;
     const actividadIds = Array.from(
       new Set(
         rows
@@ -1290,14 +1319,16 @@ exports.traspasarCuadranteChunk = async ({
           .filter((id) => Number.isInteger(id) && id > 0)
       )
     );
-    const actividadTurnoMap = await buildActividadTurnoMap(
+    let actividadTurnoMap = sobrescribir ? await buildActividadTurnoMap(
       client,
       actividadIds,
       defaultTurnoId
-    );
+    ) : null;
+    let pernoctaValidada = sobrescribir;
 
     let copiadas = 0;
     let reemplazadas = 0;
+    let omitidasExistentes = 0;
     let errores = 0;
     const detalles = [];
     const prevByAgent = new Map();
@@ -1333,6 +1364,24 @@ exports.traspasarCuadranteChunk = async ({
         );
         const existing = existingRes.rows[0] || null;
         const wasReplace = Boolean(existing && existing.id);
+        if (wasReplace && !sobrescribir) {
+          omitidasExistentes += 1;
+          detalles.push({ fecha: fechaIso, agente_id: agenteId, actividad_id: actividadId, accion: 'omitida_existente' });
+          await client.query('RELEASE SAVEPOINT sp_traspaso_row');
+          continue;
+        }
+        if (!pernoctaValidada && esPernocta(row)) {
+          const turno = await client.query(
+            'SELECT id_turno FROM turnos WHERE id_turno = $1 AND baja_at IS NULL',
+            [99999]
+          );
+          if (!turno.rows.length) throw new Error('El turno de Pernocta (99999) no existe o no está activo');
+          pernoctaValidada = true;
+        }
+        if (!defaultTurnoId) {
+          defaultTurnoId = await resolveDefaultTurnoId(client);
+          actividadTurnoMap = await buildActividadTurnoMap(client, actividadIds, defaultTurnoId);
+        }
 
         let prevActividadIds = [];
         if (wasReplace) {
@@ -1360,7 +1409,7 @@ exports.traspasarCuadranteChunk = async ({
            VALUES
              ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, now(), now())
            ON CONFLICT (borrador_id, agente_id, fecha)
-           DO UPDATE SET anio = EXCLUDED.anio,
+           ${sobrescribir ? `DO UPDATE SET anio = EXCLUDED.anio,
                          mes = EXCLUDED.mes,
                          dia = EXCLUDED.dia,
                          turno_id = EXCLUDED.turno_id,
@@ -1368,7 +1417,7 @@ exports.traspasarCuadranteChunk = async ({
                          propietario_id = EXCLUDED.propietario_id,
                          ars_unidad_id = EXCLUDED.ars_unidad_id,
                          revision = asignaciones_borrador.revision + 1,
-                         updated_at = now()
+                         updated_at = now()` : 'DO NOTHING'}
            RETURNING id`,
           [
             Number(cuadranteBorrador.id),
@@ -1382,6 +1431,12 @@ exports.traspasarCuadranteChunk = async ({
             arsId,
           ]
         );
+        if (!insBorrador.rows.length) {
+          omitidasExistentes += 1;
+          detalles.push({ fecha: fechaIso, agente_id: agenteId, actividad_id: actividadId, accion: 'omitida_existente' });
+          await client.query('RELEASE SAVEPOINT sp_traspaso_row');
+          continue;
+        }
         const asignacionBorradorId = Number(insBorrador.rows[0].id);
 
         await client.query(
@@ -1446,13 +1501,15 @@ exports.traspasarCuadranteChunk = async ({
       }
     }
 
-    await client.query(
-      `UPDATE asignaciones_borradores
+    if (copiadas) {
+      await client.query(
+        `UPDATE asignaciones_borradores
           SET updated_at = now()
         WHERE id = $1
           AND ars_unidad_id = $2`,
-      [Number(cuadranteBorrador.id), arsId]
-    );
+        [Number(cuadranteBorrador.id), arsId]
+      );
+    }
 
     for (const [agenteId, nextFechas] of nextByAgent.entries()) {
       if (!nextFechas || !Object.keys(nextFechas).length) continue;
@@ -1496,6 +1553,7 @@ exports.traspasarCuadranteChunk = async ({
       procesadas: processed,
       copiadas,
       reemplazadas,
+      omitidas_existentes: omitidasExistentes,
       errores,
       borrador_cuadrante: cuadranteBorrador,
       detalles,

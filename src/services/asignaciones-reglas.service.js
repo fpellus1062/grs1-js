@@ -1575,14 +1575,16 @@ exports.importarMovimientosLedgerCsv = async (input, user, arsUnidadId) => {
           throw new Error(`Línea ${lineNumber}: fecha inválida`);
         }
 
-        const diasRaw = Number(item.dias);
-        if (!Number.isFinite(diasRaw) || diasRaw === 0) {
-          throw new Error(`Línea ${lineNumber}: días inválidos`);
+        const tipoMovimiento = String(item.tipo_movimiento || '').trim().toLowerCase();
+        if (tipoMovimiento !== 'devengo' && tipoMovimiento !== 'descanso') {
+          throw new Error(`Línea ${lineNumber}: Tipo debe ser Devengo o Descanso`);
         }
-
-        const cantidadDias = Number(Math.abs(diasRaw).toFixed(2));
-        const signo = diasRaw > 0 ? 1 : -1;
-        const tipoMovimiento = signo > 0 ? 'devengo' : 'disfrute';
+        const diasRaw = Number(item.dias);
+        const cantidadDias = Number(diasRaw.toFixed(2));
+        if (!Number.isFinite(diasRaw) || diasRaw <= 0 || cantidadDias <= 0) {
+          throw new Error(`Línea ${lineNumber}: Días debe ser mayor que 0`);
+        }
+        const signo = tipoMovimiento === 'devengo' ? 1 : -1;
         const anio = fechaDt.year;
         const mes = fechaDt.month;
 
@@ -2015,6 +2017,17 @@ exports.getLedgerAgentes = async ({ arsUnidadId, anio }) => {
     params
   );
   return result.rows;
+};
+
+exports.getLedgerUltimaFecha = async ({ arsUnidadId, agenteIds }) => {
+  const result = await db.query(
+    `SELECT MAX(m.fecha)::date::text AS fecha
+       FROM asignaciones_ledger_movimientos m
+      WHERE m.ars_unidad_id::text = $1::text
+        AND m.agente_id = ANY($2::int[])`,
+    [arsUnidadId, agenteIds]
+  );
+  return result.rows[0] ? result.rows[0].fecha : null;
 };
 
 exports.getLedgerMovimientos = async ({

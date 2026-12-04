@@ -806,7 +806,8 @@
     selectedActividadIds,
     filterEmpty,
     filterHasActividad,
-    dateRange
+    dateRange,
+    fechasContinuas
   ) {
     let positiveFilterActive = selectedActividadIds && selectedActividadIds.size > 0;
     let range = dateRange && typeof dateRange === 'object' ? dateRange : {};
@@ -833,6 +834,54 @@
     }
 
     if (!dayFields.length) return false;
+
+    if (fechasContinuas > 0) {
+      dayFields = dayFields.filter(function (k) {
+        return /^dia_\d{4}-\d{2}-\d{2}$/.test(k);
+      }).sort();
+      if (!dayFields.length) return false;
+
+      let actividadIdsPorDia = dayFields.map(function (k) {
+        let cell = rowData[k];
+        let ids = new Set();
+        if (!cell) return ids;
+        (Array.isArray(cell.actividad_ids) ? cell.actividad_ids : []).forEach(function (id) {
+          ids.add(Number(id));
+        });
+        (Array.isArray(cell.servicios) ? cell.servicios : []).forEach(function (servicio) {
+          if (servicio) ids.add(Number(servicio.id));
+        });
+        return ids;
+      });
+
+      // Hay una racha de al menos N días naturales consecutivos que cumplen el predicado
+      let hasRun = function (predicate) {
+        let run = 0;
+        for (let i = 0; i < dayFields.length; i += 1) {
+          let contiguous =
+            i > 0 &&
+            Date.parse(dayFields[i].slice(4) + 'T00:00:00Z') -
+              Date.parse(dayFields[i - 1].slice(4) + 'T00:00:00Z') ===
+              86400000;
+          if (!predicate(actividadIdsPorDia[i])) {
+            run = 0;
+            continue;
+          }
+          run = contiguous ? run + 1 : 1;
+          if (run >= fechasContinuas) return true;
+        }
+        return false;
+      };
+
+      if (filterHasActividad && hasRun(function (ids) { return ids.size > 0; })) return true;
+      if (filterEmpty && hasRun(function (ids) { return ids.size === 0; })) return true;
+      if (!positiveFilterActive && !filterEmpty && !filterHasActividad && hasDateRange) {
+        return hasRun(function (ids) { return ids.size > 0; });
+      }
+      return positiveFilterActive && Array.from(selectedActividadIds).some(function (id) {
+        return hasRun(function (ids) { return ids.has(id); });
+      });
+    }
 
     let hasSomeDayWithActividad = dayFields.some(function (k) {
       let cell = rowData[k];
@@ -917,7 +966,8 @@
           selectedActividadIds,
           filterEmptyActividad,
           filterHasActividad,
-          actividadDateRange
+          actividadDateRange,
+          Number(app.asignacionesState.actividadFechasContinuas) || 0
         )
       ) {
         return false;
@@ -1356,9 +1406,14 @@
 
     if (_.tabulator) {
       _.tabulatorReady = false;
-      _.tabulator.destroy();
+      try {
+        _.tabulator.destroy();
+      } catch (e) {
+        console.warn('[Asignaciones] Error al destruir el grid:', e);
+      }
       _.tabulator = null;
     }
+    container.innerHTML = '';
     container.removeAttribute('style');
 
     // Verificar si hay agentes para esta ARS

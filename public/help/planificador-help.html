@@ -110,17 +110,22 @@
 
                 <ul class="small">
                     <li>Indicamos las fechas de Inicio y Fin</li>
-                    <li>Seleccionamos la servicio a filtrar (p. ej., “DA - Descanso Acumulado”)</li>
-                    <li>El resultado muestra los agentes que tienen esa servicio asignada en el rango de fechas
+                    <li>Seleccionamos el servicio a filtrar (p. ej., “DA - Descanso Acumulado”)</li>
+                    <li>El resultado muestra los agentes que tienen ese servicio asignado en algún día del rango de fechas
                         indicado.</li>
+                    <li><strong>Fechas continuas:</strong> Campo numérico. Con 0 no se exigen días consecutivos. Con un número N,
+                        una misma actividad seleccionada debe estar asignada al menos N días seguidos dentro del rango.
+                        «Con Actividad» y «Sin Actividad» también se comprueban en rachas de N días consecutivos. Sin actividades
+                        marcadas, busca agentes con alguna actividad en una racha de N días. Las opciones seleccionadas se
+                        combinan con O. Pulsa buscar para aplicar el filtro.</li>
                     <li>Si queremos eliminar el filtro, pulsamos el botón de “Limpiar".
                         <ol><strong class="text-danger">Si no vemos resultados, revisar el filtro de fechas que esta
                                 activo.</strong></ol>
                     </li>
                     <li>Como opciones especiales disponemos de los siguientes opciones:</li>
-                    <ol><strong>"Con Servicio":</strong> Muestra agentes con cualquier servicio asignada en el rango de
+                    <ol><strong>"Con Actividad":</strong> Muestra agentes con cualquier servicio asignado en algún día del rango de
                         fechas indicado.</ol>
-                    <ol><strong>"Sin Servicio":</strong> Muestra agentes sin ninguna servicio asignada en el rango de
+                    <ol><strong>"Sin Actividad":</strong> Muestra agentes sin servicio asignado en al menos un día del rango de
                         fechas indicado.</ol>
                     <li><strong>Nota:</strong> El filtro "Sin Servicio", se puede combinar con actividades "sueltas" (
                         Sin servicio o algunas en particular).</li>
