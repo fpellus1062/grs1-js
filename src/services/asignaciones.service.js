@@ -42,6 +42,7 @@ const { tieneAlgunPermiso } = require('./permisos.service');
 const ApiError = require('../utils/ApiError');
 const { withRetry } = require('../utils/retry');
 const { parseAsignacionesCsv } = require('../utils/asignacionesImportCsv');
+const { BOLSA_SQL, normalizeBolsa } = require('../utils/bolsaDevengo');
 const { lockBorradorPeriodo } = require('./asignaciones-borrador-lock');
 
 // ══════════════════════════════════════════════════════════════
@@ -1379,9 +1380,16 @@ exports.getCuadrante = (
 
     // ── Devengo en grid: saldo inicial + delta de ventana del cuadrante ──
     // 1) Saldo inicial acumulado hasta el día anterior al inicio de ventana.
-    // 2) Delta del propio cuadrante en ventana (considera cálculo de borrador/validación y ajustes manuales).
+    // 2) Delta en ventana (borrador/validación, cuadrante y ajustes manuales).
     const saldosDevengoInicial = {};
     const saldosDevengoDeltaVentana = {};
+    const saldosPorBolsa = {};
+    const acumularBolsa = (row) => {
+      const id = row.agente_id;
+      const bolsa = normalizeBolsa(row.bolsa);
+      if (!saldosPorBolsa[id]) saldosPorBolsa[id] = { normal: 0, especial: 0 };
+      saldosPorBolsa[id][bolsa] += Number(row.saldo_devengo);
+    };
     const corteFecha = normalizeFechaCorte(
       options && options.fecha_corte,
       anio,
@@ -1394,18 +1402,22 @@ exports.getCuadrante = (
     );
 
     const saldosRes = await client.query(
-      `SELECT agente_id, COALESCE(SUM(signo * cantidad_dias),0)::numeric(12,2) AS saldo_devengo
+      `SELECT agente_id, ${BOLSA_SQL} AS bolsa,
+              COALESCE(SUM(signo * cantidad_dias),0)::numeric(12,2) AS saldo_devengo
            FROM asignaciones_ledger_movimientos
           WHERE ars_unidad_id = $1
             AND fecha <= $2::date
-          GROUP BY agente_id`,
+          GROUP BY agente_id, ${BOLSA_SQL}`,
       [arsId, corteFecha]
     );
     for (const row of saldosRes.rows) {
-      saldosDevengoInicial[row.agente_id] = Number(row.saldo_devengo);
+      saldosDevengoInicial[row.agente_id] =
+        (saldosDevengoInicial[row.agente_id] || 0) + Number(row.saldo_devengo);
+      acumularBolsa(row);
     }
 
-    let deltaSql = `SELECT agente_id, COALESCE(SUM(signo * cantidad_dias),0)::numeric(12,2) AS saldo_devengo
+    let deltaSql = `SELECT agente_id, ${BOLSA_SQL} AS bolsa,
+            COALESCE(SUM(signo * cantidad_dias),0)::numeric(12,2) AS saldo_devengo
          FROM asignaciones_ledger_movimientos
         WHERE ars_unidad_id = $1
           AND fecha > $2::date
@@ -1413,22 +1425,31 @@ exports.getCuadrante = (
     const deltaParams = [arsId, corteFecha, finVentana];
 
     if (borrador && borrador.id) {
-      deltaSql += ` AND ((origen = 'borrador' AND borrador_id = $4) OR origen = 'manual')`;
+      deltaSql += ` AND ((origen = 'borrador' AND borrador_id = $4) OR origen IN ('manual', 'cuadrante'))`;
       deltaParams.push(borrador.id);
     } else {
-      deltaSql += ` AND (origen = 'validacion' OR origen = 'manual')`;
+      deltaSql += ` AND (origen = 'validacion' OR origen IN ('manual', 'cuadrante'))`;
     }
-    deltaSql += ' GROUP BY agente_id';
+    deltaSql += ` GROUP BY agente_id, ${BOLSA_SQL}`;
 
     const saldosDeltaRes = await client.query(deltaSql, deltaParams);
     for (const row of saldosDeltaRes.rows) {
-      saldosDevengoDeltaVentana[row.agente_id] = Number(row.saldo_devengo);
+      saldosDevengoDeltaVentana[row.agente_id] =
+        (saldosDevengoDeltaVentana[row.agente_id] || 0) + Number(row.saldo_devengo);
+      acumularBolsa(row);
     }
 
     const saldosDevengo = mergeSaldos(
       saldosDevengoInicial,
       saldosDevengoDeltaVentana
     );
+    const saldosDevengoPorBolsa = {};
+    for (const [id, bolsas] of Object.entries(saldosPorBolsa)) {
+      saldosDevengoPorBolsa[id] = {
+        normal: Number(bolsas.normal.toFixed(2)),
+        especial: Number(bolsas.especial.toFixed(2)),
+      };
+    }
 
     const fechaInicioRaw = String(
       (options && options.fecha_inicio) || ''
@@ -1501,6 +1522,7 @@ exports.getCuadrante = (
       definitivo: defRes.rows,
       definitivoServicios,
       saldosDevengo,
+      saldosDevengoPorBolsa,
       saldosDevengoInicial,
       saldosDevengoDeltaVentana,
       requisitosByAgente,
@@ -1646,7 +1668,7 @@ async function upsertConClient(client, data, user, arsUnidadId) {
 exports.upsert = (data, user, arsUnidadId) =>
   withTransaction((client) => upsertConClient(client, data, user, arsUnidadId));
 
-exports.importarCsv = (buffer, cuadranteId, borradorId, user, arsUnidadId) => {
+exports.importarCsv = (buffer, cuadranteId, borradorId, user, arsUnidadId, onProgress) => {
   const items = parseAsignacionesCsv(buffer);
   const arsId = requireArsId(arsUnidadId);
   if (!Number.isInteger(Number(cuadranteId)) || Number(cuadranteId) <= 0 ||
@@ -1655,6 +1677,7 @@ exports.importarCsv = (buffer, cuadranteId, borradorId, user, arsUnidadId) => {
   }
 
   return withRetry(() => withTransaction(async (client) => {
+    if (onProgress) onProgress({ procesadas: 0, total: items.length });
     const { rows: cuadrantes } = await client.query(
       `SELECT id, anio_referencia, mes_referencia, estado
          FROM cuadrantes_planificacion
@@ -1748,6 +1771,7 @@ exports.importarCsv = (buffer, cuadranteId, borradorId, user, arsUnidadId) => {
 
     let creadas = 0;
     let editadas = 0;
+    const intervaloProgreso = Math.max(1, Math.ceil(items.length / 100));
     items.sort((a, b) => a.agente_id - b.agente_id || a.fecha.localeCompare(b.fecha));
     for (const item of items) {
       const { rows: anteriores } = await client.query(
@@ -1771,6 +1795,10 @@ exports.importarCsv = (buffer, cuadranteId, borradorId, user, arsUnidadId) => {
       }, user, arsId);
       if (anterior) editadas++;
       else creadas++;
+      const procesadas = creadas + editadas;
+      if (onProgress && (procesadas % intervaloProgreso === 0 || procesadas === items.length)) {
+        onProgress({ procesadas, total: items.length });
+      }
     }
     return { creadas, editadas, total: items.length, devengos: { pending: true } };
   }), { maxRetries: 3, baseDelay: 100 });
@@ -2776,7 +2804,7 @@ exports.getDevengosPendientesResumen = async (arsUnidadId) => {
   };
 };
 
-async function resolveCuadranteVigenteParaPeriodo(client, { arsId, anio, mes }) {
+async function resolveCuadranteVigenteParaPeriodo(client, { arsId, anio, mes, cuadranteId = null }) {
   const {
     rows: [cuadrante],
   } = await client.query(
@@ -2793,9 +2821,10 @@ async function resolveCuadranteVigenteParaPeriodo(client, { arsId, anio, mes }) 
         AND anio_referencia = $2
         AND mes_referencia = $3
         AND estado <> 'archivado'
+        AND ($4::integer IS NULL OR id = $4)
       ORDER BY updated_at DESC NULLS LAST, id DESC
       LIMIT 1`,
-    [arsId, anio, mes]
+    [arsId, anio, mes, cuadranteId]
   );
 
   if (!cuadrante) {
@@ -2809,7 +2838,7 @@ async function resolveCuadranteVigenteParaPeriodo(client, { arsId, anio, mes }) 
 
 async function listReglasEspecialesCandidatasConClient(
   client,
-  { arsId, fechaInicio, fechaFin }
+  { arsId, fechaInicio, fechaFin, categoriaRegla = 'Regla_Especial' }
 ) {
   const { rows } = await client.query(
     `SELECT r.id,
@@ -2841,11 +2870,11 @@ async function listReglasEspecialesCandidatasConClient(
   LEFT JOIN agentes_empleo e ON e.id_empleo::text = r.empleo_id::text
       WHERE r.ars_unidad_id::text = $1::text
         AND r.activo = true
-        AND r.categoria_regla = 'Regla_Especial'
+        AND r.categoria_regla = $4
         AND r.vigencia_desde <= $2::date
         AND (r.vigencia_hasta IS NULL OR r.vigencia_hasta >= $3::date)
       ORDER BY r.prioridad ASC, r.id DESC`,
-    [arsId, fechaFin, fechaInicio]
+    [arsId, fechaFin, fechaInicio, categoriaRegla]
   );
   return rows;
 }
@@ -2862,13 +2891,28 @@ exports.previewReglasEspecialesValidacion = (data, _user, arsUnidadId) => {
         arsId,
         anio,
         mes,
+        cuadranteId: data.cuadrante_id || null,
       });
 
       const reglas = await listReglasEspecialesCandidatasConClient(client, {
         arsId,
         fechaInicio: cuadrante.fecha_inicio,
         fechaFin: cuadrante.fecha_fin,
+        categoriaRegla: data.categoria_regla || 'Regla_Especial',
       });
+      let reglasYaAplicadas = false;
+      if (data.categoria_regla === 'Regla_Cuadrante') {
+        const { rows } = await client.query(
+          `SELECT EXISTS (
+             SELECT 1 FROM asignaciones_ledger_movimientos
+              WHERE ars_unidad_id::text = $1::text
+                AND metadata->>'cuadrante_id' = $2::text
+                AND metadata->>'origen' = 'regla_cuadrante'
+           ) AS existe`,
+          [arsId, cuadrante.id]
+        );
+        reglasYaAplicadas = Boolean(rows[0].existe);
+      }
 
       return {
         cuadrante: {
@@ -2881,6 +2925,7 @@ exports.previewReglasEspecialesValidacion = (data, _user, arsUnidadId) => {
           estado: cuadrante.estado,
         },
         reglas_candidatas: reglas,
+        reglas_ya_aplicadas: reglasYaAplicadas,
       };
     })
   );
@@ -2890,6 +2935,9 @@ exports.previewReglasEspecialesValidacion = (data, _user, arsUnidadId) => {
 
 exports.validar = (data, user, arsUnidadId) => {
   const { borrador_id } = data;
+  if (Array.isArray(data.reglas_especiales_ids) && data.reglas_especiales_ids.length) {
+    throw new Error('Las reglas especiales se aplican automáticamente al consolidar el borrador');
+  }
 
   return withRetry(
     () =>
@@ -2908,35 +2956,6 @@ exports.validar = (data, user, arsUnidadId) => {
           anio,
           mes,
         });
-        const reglasEspecialesCandidatas =
-          await listReglasEspecialesCandidatasConClient(client, {
-            arsId,
-            fechaInicio: cuadrante.fecha_inicio,
-            fechaFin: cuadrante.fecha_fin,
-          });
-        const reglasEspecialesIds = Array.isArray(data.reglas_especiales_ids)
-          ? Array.from(
-              new Set(
-                data.reglas_especiales_ids
-                  .map((value) => Number(value))
-                  .filter((value) => Number.isInteger(value) && value > 0)
-              )
-            )
-          : [];
-        const reglasEspecialesSeleccionadas = reglasEspecialesIds.length
-          ? reglasEspecialesCandidatas.filter((regla) =>
-              reglasEspecialesIds.includes(Number(regla.id))
-            )
-          : [];
-        if (
-          reglasEspecialesIds.length &&
-          reglasEspecialesSeleccionadas.length !== reglasEspecialesIds.length
-        ) {
-          throw new Error(
-            'Alguna de las reglas especiales seleccionadas no es válida para el cuadrante vigente'
-          );
-        }
-
         const {
           rows: [{ total }],
         } = await client.query(
@@ -3039,49 +3058,8 @@ exports.validar = (data, user, arsUnidadId) => {
           [borrador.id, user.id, arsId]
         );
 
-        // ── Confirmar movimientos de devengo: borrador → validacion ──
-        // Regla de negocio: solo por reglas especiales seleccionadas en el modal.
-        // En validación de copia no se calcula ni confirma nada en ledger.
-        const reglasEspecialesSeleccionadasIds = reglasEspecialesSeleccionadas.map(
-          (regla) => Number(regla.id)
-        );
-        if (reglasEspecialesSeleccionadasIds.length > 0) {
-          await procesarDevengosParaBorrador(client, borrador.id, arsId, user.id, {
-            reglaIdsIncluir: reglasEspecialesSeleccionadasIds,
-          });
-          await client.query(
-            `INSERT INTO asignaciones_ledger_movimientos
-                (ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
-                 borrador_id, anio, mes, fecha, origen, tipo_movimiento,
-                 signo, cantidad_dias, saldo_antes, saldo_despues,
-                 source_kind, source_key, metadata, usuario_id)
-             SELECT m.ars_unidad_id,
-                    m.agente_id,
-                    m.empleo_id,
-                    m.actividad_id,
-                    m.regla_id,
-                    m.borrador_id,
-                    m.anio,
-                    m.mes,
-                    m.fecha,
-                    'validacion' AS origen,
-                    m.tipo_movimiento,
-                    m.signo,
-                    m.cantidad_dias,
-                    m.saldo_antes,
-                    m.saldo_despues,
-                    m.source_kind,
-                    CONCAT(COALESCE(m.source_key, 'sin_source'), ':validacion:', EXTRACT(EPOCH FROM now())::bigint::text, ':', m.id::text) AS source_key,
-                    m.metadata,
-                    $3
-               FROM asignaciones_ledger_movimientos m
-              WHERE m.ars_unidad_id::text = $1::text
-                AND m.borrador_id = $2
-                AND m.origen = 'borrador'
-                AND m.regla_id = ANY($4::int[])`,
-            [arsId, borrador.id, user.id, reglasEspecialesSeleccionadasIds]
-          );
-        }
+        await procesarDevengosParaBorrador(client, borrador.id, arsId, user.id);
+        await markDevengosConsolidados(client, borrador.id, arsId);
 
         // @ts-ignore
         await logAccion(client, {
@@ -3093,9 +3071,6 @@ exports.validar = (data, user, arsUnidadId) => {
           datos_nuevos: {
             total_asignaciones: rowCount,
             cuadrante_id: cuadrante.id,
-            reglas_especiales_ids: reglasEspecialesSeleccionadas.map((regla) =>
-              Number(regla.id)
-            ),
           },
           detalle: hadPrevious
             ? `Revalidación con ${borrador.nombre} v${borrador.version}: reemplazadas asignaciones anteriores. ${rowCount} asignaciones validadas.`
@@ -3107,14 +3082,7 @@ exports.validar = (data, user, arsUnidadId) => {
         return {
           validated: rowCount,
           cuadrante_id: Number(cuadrante.id),
-          reglas_especiales_aplicadas: reglasEspecialesSeleccionadas.map(
-            (regla) => ({
-              id: Number(regla.id),
-              descripcion: regla.descripcion || null,
-              categoria_regla: regla.categoria_regla,
-              prioridad: Number(regla.prioridad || 0),
-            })
-          ),
+          reglas_especiales_aplicadas: [],
         };
       }),
     { maxRetries: 3, baseDelay: 100 }

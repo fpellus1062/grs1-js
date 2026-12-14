@@ -1,12 +1,14 @@
 // Backups de la BD ERD Turnos ARSWEB: catálogos maestros (export/import íntegros)
-// + tablas de trabajo (export/purga/import por rango de fechas de negocio).
+// + tablas de trabajo (export/import por rango de creación o modificación).
 // El árbol de dependencias (children / FK_EDGES) refleja las FK reales del esquema;
 // donde no existe FK real en BD (asignaciones_servicios, asignaciones_borrador_servicios)
 // se gestiona igualmente para mantener la integridad al purgar/reimportar.
 const fs = require('fs/promises');
 const path = require('path');
+const { DateTime } = require('luxon');
 const db = require('../config/db');
 
+const ZONA_FECHAS = 'Europe/Madrid';
 const BASE_DIR = path.resolve(
   process.env.BACKUP_BASE_DIR ||
     path.join(__dirname, '..', '..', 'data', 'backups')
@@ -96,9 +98,7 @@ const CATALOGO_FK_EDGES = [
 ];
 
 // ═══════════════════════════════════════════════════════
-//  Tablas de trabajo (con fecha de negocio: export/preview/purga/import por rango)
-//  dateColumn/dateExpr siempre reflejan el hecho de negocio, nunca created_at/changed_at
-//  salvo que la tabla no tenga otra fecha propia (son el propio hecho auditado).
+//  Tablas de trabajo: fecha de creación o modificación; fecha del registro si no existen.
 // ═══════════════════════════════════════════════════════
 const TRABAJO = [
   {
@@ -107,8 +107,7 @@ const TRABAJO = [
     label: 'Asignaciones validadas',
     pk: 'id',
     identityAlways: true,
-    dateColumn: 'fecha',
-    columnType: 'date',
+    dateColumns: ['created_at'],
     children: [
       {
         key: 'asignaciones_servicios',
@@ -117,6 +116,7 @@ const TRABAJO = [
         pk: 'id',
         identityAlways: true,
         fk: 'asignacion_id', // sin FK real en BD; se gestiona igualmente aquí
+        parentDateColumn: 'fecha',
       },
     ],
   },
@@ -126,8 +126,7 @@ const TRABAJO = [
     label: 'Asignaciones en borrador',
     pk: 'id',
     identityAlways: true,
-    dateColumn: 'fecha',
-    columnType: 'date',
+    dateColumns: ['created_at', 'updated_at'],
     children: [
       {
         key: 'asignaciones_borrador_servicios',
@@ -136,6 +135,7 @@ const TRABAJO = [
         pk: 'id',
         identityAlways: true,
         fk: 'asignacion_borrador_id', // sin FK real en BD; se gestiona igualmente aquí
+        parentDateColumn: 'fecha',
       },
     ],
   },
@@ -144,9 +144,7 @@ const TRABAJO = [
     table: 'asignaciones_borradores',
     label: 'Cabeceras de borradores de asignación',
     pk: 'id',
-    dateExpr: 'make_date(anio, mes, 1)',
-    columnType: 'date',
-    dateFromRow: (row) => (row.anio && row.mes ? `${row.anio}-${String(row.mes).padStart(2, '0')}-01` : null),
+    dateColumns: ['created_at', 'updated_at'],
   },
   {
     key: 'asignaciones_control',
@@ -154,9 +152,7 @@ const TRABAJO = [
     label: 'Control mensual de asignaciones',
     pk: 'id',
     identityAlways: true,
-    dateExpr: 'make_date(anio, mes, 1)',
-    columnType: 'date',
-    dateFromRow: (row) => (row.anio && row.mes ? `${row.anio}-${String(row.mes).padStart(2, '0')}-01` : null),
+    dateColumns: ['created_at', 'updated_at'],
   },
   {
     key: 'asignaciones_log',
@@ -164,62 +160,49 @@ const TRABAJO = [
     label: 'Auditoría de asignaciones',
     pk: 'id',
     identityAlways: true,
-    // Fecha del servicio auditado, no created_at (que es cuándo se escribió el log
-    // y puede no coincidir, p. ej. en correcciones tardías de días pasados).
-    dateColumn: 'fecha',
-    columnType: 'date',
+    dateColumns: ['created_at'],
   },
   {
     key: 'asignaciones_ledger_movimientos',
     table: 'asignaciones_ledger_movimientos',
     label: 'Movimientos de devengos (ledger)',
     pk: 'id',
-    dateColumn: 'fecha',
-    columnType: 'date',
+    dateColumns: ['created_at'],
   },
   {
     key: 'asignaciones_ledger_saldos_mensuales',
     table: 'asignaciones_ledger_saldos_mensuales',
     label: 'Saldos mensuales de devengos (ledger)',
     pk: 'id',
-    dateExpr: 'make_date(anio, mes, 1)',
-    columnType: 'date',
-    dateFromRow: (row) => (row.anio && row.mes ? `${row.anio}-${String(row.mes).padStart(2, '0')}-01` : null),
+    dateColumns: ['actualizado_en'],
   },
   {
     key: 'audit_login',
     table: 'audit_login',
     label: 'Auditoría de accesos (login)',
     pk: 'id',
-    // Aquí created_at SÍ es el hecho de negocio: el instante del login.
-    dateColumn: 'created_at',
-    columnType: 'timestamptz',
+    dateColumns: ['created_at'],
   },
   {
     key: 'turnos_log',
     table: 'turnos_log',
     label: 'Auditoría de turnos',
     pk: 'id_log',
-    // Tabla de catálogo (turnos) sin fecha propia: el hecho es el propio cambio.
-    dateColumn: 'created_at',
-    columnType: 'timestamptz',
+    dateColumns: ['created_at'],
   },
   {
     key: 'plan_audit_log',
     table: 'plan_audit_log',
     label: 'Auditoría de planificación',
     pk: 'id',
-    // Log genérico sobre varias tablas; no hay fecha de negocio única extraíble.
-    dateColumn: 'changed_at',
-    columnType: 'timestamptz',
+    dateColumns: ['changed_at'],
   },
   {
     key: 'agentes_requisitos_periodos',
     table: 'agentes_requisitos_periodos',
     label: 'Periodos de requisitos de agentes',
     pk: 'id',
-    dateColumn: 'periodo_inicio',
-    columnType: 'date',
+    dateColumns: ['created_at', 'updated_at'],
     children: [
       {
         key: 'agentes_requisitos_ejecuciones',
@@ -227,6 +210,7 @@ const TRABAJO = [
         label: 'Ejecuciones de requisitos periódicos',
         pk: 'id',
         fk: 'periodo_id',
+        dateColumns: ['created_at'],
       },
     ],
   },
@@ -235,8 +219,7 @@ const TRABAJO = [
     table: 'plan',
     label: 'Planes de planificación',
     pk: 'id_plan',
-    dateColumn: 'fecha_inicio',
-    columnType: 'date',
+    dateColumns: ['created_at'],
     children: [
       {
         key: 'plan_borrador',
@@ -244,6 +227,7 @@ const TRABAJO = [
         label: 'Borradores de plan',
         pk: 'id',
         fk: 'plan_id',
+        dateColumns: ['created_at'],
         children: [
           {
             key: 'plan_borrador_version',
@@ -251,6 +235,7 @@ const TRABAJO = [
             label: 'Versiones de borrador de plan',
             pk: 'id',
             fk: 'borrador_id',
+            dateColumns: ['created_at'],
             children: [
               {
                 key: 'plan_borrador_asignacion',
@@ -258,6 +243,7 @@ const TRABAJO = [
                 label: 'Asignaciones de borrador de plan',
                 pk: 'id',
                 fk: 'version_id',
+                dateColumns: ['updated_at'],
               },
             ],
           },
@@ -269,6 +255,8 @@ const TRABAJO = [
         label: 'Asignaciones finales de planificación',
         pk: 'id',
         fk: 'plan_id',
+        dateColumns: ['fecha'],
+        columnType: 'date',
       },
     ],
   },
@@ -277,8 +265,7 @@ const TRABAJO = [
     table: 'cuadrantes_planificacion',
     label: 'Cuadrantes de planificación',
     pk: 'id',
-    dateColumn: 'fecha_inicio',
-    columnType: 'date',
+    dateColumns: ['created_at', 'updated_at'],
     children: [
       {
         key: 'cuadrantes_planificacion_dias',
@@ -286,6 +273,8 @@ const TRABAJO = [
         label: 'Días del cuadrante',
         pk: 'id',
         fk: 'cuadrante_id',
+        dateColumns: ['fecha'],
+        columnType: 'date',
       },
       {
         key: 'cuadrantes_planificacion_importaciones',
@@ -293,6 +282,7 @@ const TRABAJO = [
         label: 'Importaciones del cuadrante',
         pk: 'id',
         fk: 'cuadrante_id',
+        dateColumns: ['created_at'],
       },
     ],
   },
@@ -376,12 +366,26 @@ function validarRango(desde, hasta) {
   }
 }
 
-function buildDateFilterSql(entry, idx1, idx2) {
-  const expr = entry.dateExpr ? `(${entry.dateExpr})` : `"${entry.dateColumn}"`;
-  if (entry.columnType === 'date') {
-    return `${expr} BETWEEN $${idx1}::date AND $${idx2}::date`;
+function buildDateFilterSql(entry, idx1, idx2, parent, depth = 0) {
+  const alias = `bk${depth}`;
+  let own;
+  if (entry.parentDateColumn) {
+    own = `EXISTS (SELECT 1 FROM "${parent.table}" bkp WHERE bkp."${pkColumns(parent)[0]}" = ` +
+      `${alias}."${entry.fk}" AND bkp."${entry.parentDateColumn}" BETWEEN $${idx1}::date AND $${idx2}::date)`;
+  } else {
+    own = entry.dateColumns.map((column) => {
+      const expr = `${alias}."${column}"`;
+      if (entry.columnType === 'date') return `${expr} BETWEEN $${idx1}::date AND $${idx2}::date`;
+      return `${expr} >= ($${idx1}::date::timestamp AT TIME ZONE '${ZONA_FECHAS}') AND ` +
+        `${expr} < (($${idx2}::date + 1)::timestamp AT TIME ZONE '${ZONA_FECHAS}')`;
+    }).map((part) => `(${part})`).join(' OR ');
   }
-  return `${expr} >= $${idx1}::date AND ${expr} < ($${idx2}::date + INTERVAL '1 day')`;
+  const children = (entry.children || []).map((child) =>
+    `EXISTS (SELECT 1 FROM "${child.table}" bk${depth + 1} WHERE ` +
+    `bk${depth + 1}."${child.fk}" = ${alias}."${pkColumns(entry)[0]}" AND ` +
+    `${buildDateFilterSql(child, idx1, idx2, entry, depth + 1)})`
+  );
+  return `(${[own, ...children].join(' OR ')})`;
 }
 
 function sanitizeRelativeFolder(input) {
@@ -431,50 +435,70 @@ async function leerManifest(dir) {
 //  Catálogo expuesto al cliente
 // ═══════════════════════════════════════════════════════
 
-function resumenEntryArbol(entry) {
+function resumenEntryArbol(entry, tipo, padre) {
+  let criterio;
+  if (tipo === 'catalogo') {
+    criterio = padre ? `Registros vinculados a ${padre.label}; sin filtro de fechas.` : 'Copia completa; sin filtro de fechas.';
+  } else if (entry.parentDateColumn) {
+    criterio = `Sin fecha propia: ${entry.parentDateColumn} de ${padre.label}.`;
+  } else {
+    const campos = entry.dateColumns.join(' o ');
+    criterio = entry.columnType === 'date'
+      ? `Fecha del registro: ${campos}.`
+      : `Creación o modificación: ${campos} (solo fecha local de Madrid).`;
+  }
+  if (tipo === 'trabajo' && entry.children && entry.children.length) {
+    criterio += ' También se incluyen los padres necesarios de registros relacionados.';
+  }
   return {
     key: entry.key,
     table: entry.table,
     label: entry.label,
-    dateColumn: entry.dateColumn || null,
-    dateExpr: entry.dateExpr || null,
-    hijos: (entry.children || []).map(resumenEntryArbol),
+    dateColumn: entry.dateColumns ? entry.dateColumns[0] : null,
+    dateExpr: null,
+    criterio,
+    hijos: (entry.children || []).map((child) => resumenEntryArbol(child, tipo, entry)),
   };
 }
 
 exports.getCatalog = () => ({
-  catalogos: CATALOGOS.map(resumenEntryArbol),
-  trabajo: TRABAJO.map(resumenEntryArbol),
+  catalogos: CATALOGOS.map((entry) => resumenEntryArbol(entry, 'catalogo')),
+  trabajo: TRABAJO.map((entry) => resumenEntryArbol(entry, 'trabajo')),
 });
 
 // ═══════════════════════════════════════════════════════
-//  Recolección recursiva de ids (usada por preview y por eliminar)
+//  Recolección recursiva de ids para la vista previa
 // ═══════════════════════════════════════════════════════
 
 // filtro: undefined (todo) | { modo:'rango', desde, hasta } | { modo:'padres', ids }
-async function recolectarIdsArbol(runner, entry, filtro) {
+async function recolectarIdsArbol(runner, entry, filtro, rango, parent) {
   let whereSql = '1 = 1';
   let params = [];
   if (filtro && filtro.modo === 'rango') {
-    whereSql = buildDateFilterSql(entry, 1, 2);
+    rango = filtro;
+    whereSql = buildDateFilterSql(entry, 1, 2, parent);
     params = [filtro.desde, filtro.hasta];
   } else if (filtro && filtro.modo === 'padres') {
     if (!filtro.ids.length) {
       whereSql = '1 = 0';
     } else {
-      whereSql = `"${entry.fk}" = ANY($1::bigint[])`;
+      whereSql = `bk0."${entry.fk}" = ANY($1::bigint[])`;
       params = [filtro.ids];
+      if (rango) {
+        whereSql += ` AND ${buildDateFilterSql(entry, 2, 3, parent)}`;
+        params.push(rango.desde, rango.hasta);
+      }
     }
   }
   const pkCol = pkColumns(entry)[0];
   const res = await runner.query(
-    `SELECT "${pkCol}" AS pk_val FROM "${entry.table}" WHERE ${whereSql}`,
+    `SELECT bk0."${pkCol}" AS pk_val FROM "${entry.table}" bk0 WHERE ${whereSql}`,
     params
   );
   const ids = res.rows.map((r) => r.pk_val);
   const nodo = { entry, ids, hijos: [] };
   for (const child of entry.children || []) {
-    nodo.hijos.push(await recolectarIdsArbol(runner, child, { modo: 'padres', ids }));
+    nodo.hijos.push(await recolectarIdsArbol(runner, child, { modo: 'padres', ids }, rango, entry));
   }
   return nodo;
 }
@@ -522,23 +546,27 @@ exports.preview = async ({ desde, hasta, tablasTrabajo, tablasCatalogo }) => {
 //  Exportación (árbol recursivo; catálogos sin filtro, trabajo por rango)
 // ═══════════════════════════════════════════════════════
 
-async function exportarArbol(entry, exportDir, manifestNodo, rango, parentIds) {
+async function exportarArbol(entry, exportDir, manifestNodo, rango, parentIds, parent) {
   let whereSql = '1 = 1';
   let params = [];
   if (parentIds !== undefined) {
     if (!parentIds.length) {
       whereSql = '1 = 0';
     } else {
-      whereSql = `"${entry.fk}" = ANY($1::bigint[])`;
+      whereSql = `bk0."${entry.fk}" = ANY($1::bigint[])`;
       params = [parentIds];
+      if (rango) {
+        whereSql += ` AND ${buildDateFilterSql(entry, 2, 3, parent)}`;
+        params.push(rango.desde, rango.hasta);
+      }
     }
   } else if (rango) {
-    whereSql = buildDateFilterSql(entry, 1, 2);
+    whereSql = buildDateFilterSql(entry, 1, 2, parent);
     params = [rango.desde, rango.hasta];
   }
 
   const res = await db.query(
-    `SELECT * FROM "${entry.table}" WHERE ${whereSql} ORDER BY ${pkConflictClause(entry)}`,
+    `SELECT bk0.* FROM "${entry.table}" bk0 WHERE ${whereSql} ORDER BY ${pkConflictClause(entry)}`,
     params
   );
   const archivo = `${entry.table}.json`;
@@ -564,7 +592,7 @@ async function exportarArbol(entry, exportDir, manifestNodo, rango, parentIds) {
     const ids = res.rows.map((r) => r[pkCol]);
     for (const child of entry.children) {
       const hijoManifest = {};
-      await exportarArbol(child, exportDir, hijoManifest, undefined, ids);
+      await exportarArbol(child, exportDir, hijoManifest, rango, ids, entry);
       manifestNodo.hijos.push(hijoManifest);
     }
   }
@@ -641,6 +669,45 @@ async function borrarArbol(client, nodo) {
   return { key: nodo.entry.key, table: nodo.entry.table, eliminadas, hijos };
 }
 
+async function leerIdsExportados(entry, manifestNodo, exportDir) {
+  const data = await leerJson(path.join(exportDir, `${entry.table}.json`));
+  if (data.table !== entry.table || !Array.isArray(data.rows)) {
+    throw new Error(`Archivo de backup inválido para ${entry.table}`);
+  }
+  const pk = pkColumns(entry)[0];
+  if (data.rows.some((row) => row[pk] === null || row[pk] === undefined)) {
+    throw new Error(`Falta el identificador de un registro de ${entry.table}`);
+  }
+  const hijos = [];
+  for (const child of entry.children || []) {
+    const childManifest = (manifestNodo.hijos || []).find((n) => n.key === child.key);
+    if (!childManifest) throw new Error(`Falta la tabla ${child.table} en el manifiesto`);
+    hijos.push(await leerIdsExportados(child, childManifest, exportDir));
+  }
+  return { entry, ids: data.rows.map((row) => row[pk]), hijos };
+}
+
+async function verificarHijosExportados(client, nodo) {
+  for (const hijo of nodo.hijos) {
+    if (nodo.ids.length) {
+      const pk = pkColumns(hijo.entry)[0];
+      const result = await client.query(
+        `SELECT 1 FROM "${hijo.entry.table}" WHERE "${hijo.entry.fk}" = ANY($1::bigint[]) ` +
+        `AND NOT ("${pk}" = ANY($2::bigint[])) LIMIT 1`,
+        [nodo.ids, hijo.ids]
+      );
+      if (result.rows.length) {
+        throw new Error(`No se puede eliminar: ${hijo.entry.table} contiene registros relacionados no incluidos en la copia`);
+      }
+    }
+    await verificarHijosExportados(client, hijo);
+  }
+}
+
+function tablasDelArbol(nodo) {
+  return [nodo.entry.table, ...nodo.hijos.flatMap(tablasDelArbol)];
+}
+
 exports.eliminarExportado = async ({ rutaRelativa, tablas }) => {
   const { target } = resolveWithinBase(rutaRelativa);
   const manifest = await leerManifest(target);
@@ -657,16 +724,21 @@ exports.eliminarExportado = async ({ rutaRelativa, tablas }) => {
     throw new Error('La copia de seguridad no tiene un rango de fechas de trabajo asociado');
   }
 
+  const nodos = [];
+  for (const key of keys) {
+    const manifestNodo = manifest.trabajo.find((n) => n.key === key);
+    nodos.push(await leerIdsExportados(TRABAJO_INDEX.get(key), manifestNodo, target));
+  }
   const client = await db.connect();
   const resumen = [];
   try {
     await client.query('BEGIN');
-    for (const key of keys) {
-      const nodo = await recolectarIdsArbol(client, TRABAJO_INDEX.get(key), {
-        modo: 'rango',
-        desde: manifest.desde,
-        hasta: manifest.hasta,
-      });
+    const tablas = [...new Set(nodos.flatMap(tablasDelArbol))].sort();
+    for (const tabla of tablas) {
+      await client.query(`LOCK TABLE "${tabla}" IN SHARE ROW EXCLUSIVE MODE`);
+    }
+    for (const nodo of nodos) await verificarHijosExportados(client, nodo);
+    for (const nodo of nodos) {
       resumen.push(await borrarArbol(client, nodo));
     }
     await client.query('COMMIT');
@@ -776,32 +848,50 @@ async function resyncSecuenciasSiProcede(client, tableCfg) {
   await resyncSequence(client, tableCfg.table, tableCfg.pk);
 }
 
-function valorFechaDeFila(entry, row) {
-  if (typeof entry.dateFromRow === 'function') return entry.dateFromRow(row);
-  return row[entry.dateColumn];
-}
-
-// Filtra filas de un JSON exportado por un subrango de fechas (desde/hasta opcionales).
-function filtrarFilasPorRango(rows, entry, desde, hasta) {
-  if (!desde && !hasta) return rows || [];
-  return (rows || []).filter((row) => {
-    const raw = valorFechaDeFila(entry, row);
+function filaEnRango(entry, row, parentRows, desde, hasta) {
+  const valores = entry.parentDateColumn
+    ? [parentRows.get(row[entry.fk])?.[entry.parentDateColumn]]
+    : entry.dateColumns.map((column) => row[column]);
+  return valores.some((raw) => {
     if (raw === null || raw === undefined) return false;
-    const valor = String(raw).slice(0, 10);
+    let valor;
+    if (entry.parentDateColumn || entry.columnType === 'date') {
+      valor = String(raw).slice(0, 10);
+    } else {
+      const fecha = DateTime.fromJSDate(new Date(raw), { zone: ZONA_FECHAS });
+      if (!fecha.isValid) return false;
+      valor = fecha.toISODate();
+    }
     if (desde && valor < desde) return false;
     if (hasta && valor > hasta) return false;
     return true;
   });
 }
 
-async function importarArbol(client, entry, nodoManifest, exportDir, rango, parentIdsPermitidos) {
+async function leerArbolImportar(entry, nodoManifest, exportDir, rango, parentRows) {
   const data = await leerJson(path.join(exportDir, nodoManifest.archivo));
-  let filas = data.rows || [];
-  if (parentIdsPermitidos !== undefined) {
-    filas = filas.filter((r) => parentIdsPermitidos.has(r[entry.fk]));
-  } else if (rango) {
-    filas = filtrarFilasPorRango(filas, entry, rango.desde, rango.hasta);
+  const rows = data.rows || [];
+  const pk = pkColumns(entry)[0];
+  const rowsPorId = new Map(rows.map((row) => [row[pk], row]));
+  const hijos = [];
+  for (const child of entry.children || []) {
+    const childManifest = (nodoManifest.hijos || []).find((n) => n.key === child.key);
+    if (childManifest) hijos.push(await leerArbolImportar(child, childManifest, exportDir, rango, rowsPorId));
   }
+  let filas = rows;
+  if (rango && (rango.desde || rango.hasta)) {
+    const padresNecesarios = new Set(hijos.flatMap((hijo) => hijo.filas.map((row) => row[hijo.entry.fk])));
+    filas = rows.filter((row) =>
+      padresNecesarios.has(row[pk]) || filaEnRango(entry, row, parentRows, rango.desde, rango.hasta)
+    );
+  }
+  return { entry, filas, totalDisponible: rows.length, hijos };
+}
+
+async function importarArbol(client, nodo, parentIdsPermitidos) {
+  const { entry } = nodo;
+  let filas = nodo.filas;
+  if (parentIdsPermitidos !== undefined) filas = filas.filter((row) => parentIdsPermitidos.has(row[entry.fk]));
   if (typeof entry.ordenarFilas === 'function') filas = entry.ordenarFilas(filas);
 
   const insertadas = await insertRows(client, entry, filas);
@@ -810,13 +900,8 @@ async function importarArbol(client, entry, nodoManifest, exportDir, rango, pare
   const pkCol = pkColumns(entry)[0];
   const idsPermitidosHijos = new Set(filas.map((r) => r[pkCol]));
   const hijosResumen = [];
-  for (const childEntry of entry.children || []) {
-    const hijoManifest = (nodoManifest.hijos || []).find((h) => h.key === childEntry.key);
-    if (hijoManifest) {
-      hijosResumen.push(
-        await importarArbol(client, childEntry, hijoManifest, exportDir, undefined, idsPermitidosHijos)
-      );
-    }
+  for (const hijo of nodo.hijos) {
+    hijosResumen.push(await importarArbol(client, hijo, idsPermitidosHijos));
   }
 
   return {
@@ -824,7 +909,7 @@ async function importarArbol(client, entry, nodoManifest, exportDir, rango, pare
     table: entry.table,
     insertadas,
     total: filas.length,
-    totalDisponible: (data.rows || []).length,
+    totalDisponible: nodo.totalDisponible,
     hijos: hijosResumen,
   };
 }
@@ -854,16 +939,15 @@ exports.importar = async ({ rutaRelativa, tablas, desde, hasta }) => {
     await client.query('BEGIN');
 
     for (const key of ordenarCatalogosTopologicamente(catalogoKeys)) {
+      const nodo = await leerArbolImportar(CATALOGOS_INDEX.get(key), catalogosEnManifest.get(key), target);
       resumen.catalogos.push(
-        await importarArbol(client, CATALOGOS_INDEX.get(key), catalogosEnManifest.get(key), target)
+        await importarArbol(client, nodo)
       );
     }
     for (const key of trabajoKeys) {
+      const nodo = await leerArbolImportar(TRABAJO_INDEX.get(key), trabajoEnManifest.get(key), target, { desde, hasta });
       resumen.trabajo.push(
-        await importarArbol(client, TRABAJO_INDEX.get(key), trabajoEnManifest.get(key), target, {
-          desde,
-          hasta,
-        })
+        await importarArbol(client, nodo)
       );
     }
 

@@ -43,6 +43,7 @@
 </div>
 
 <div id="ledgerAlert" class="mb-2"></div>
+<div id="ledgerPendientesWarning" class="alert alert-warning py-2 mb-2 d-none" role="status"></div>
 
 <!-- workspace 2 paneles -->
 <div class="ledger-workspace">
@@ -57,7 +58,7 @@
           style="font-size: 0.7rem; max-width: 200px">Cargando…</small>
         <div class="d-flex ms-auto gap-1">
           <button class="btn btn-outline-success btn-sm py-1 px-2" id="ledgerImportMovimientosExcel" type="button"
-            title="Importar CSV: Fecha;TIP;Tipo;Dias;Observaciones">
+            title="Importar CSV (Bolsa opcional): Fecha;TIP;Tipo;Dias;Bolsa;Observaciones">
             <i class="bi bi-file-earmark-arrow-up"></i>
           </button>
           <button class="btn btn-outline-success btn-sm py-1 px-2 ms-auto" id="ledgerExportSaldosExcel" type="button"
@@ -131,6 +132,14 @@
             <select id="ledgerAjusteTipo" class="form-select form-select-sm">
               <option value="devengo">Devengo (+)</option>
               <option value="descanso">Descanso (-)</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-3">
+            <label class="form-label small mb-1">Bolsa</label>
+            <select id="ledgerAjusteBolsa" class="form-select form-select-sm">
+              <option value="normal">Normal</option>
+              <option value="especial">Especial</option>
+              <option value="ambas">Ambas (solo poner a cero)</option>
             </select>
           </div>
           <div class="col-12 col-md-2">

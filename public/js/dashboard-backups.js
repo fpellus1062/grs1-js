@@ -66,6 +66,18 @@
     return propias.concat(deNietos);
   }
 
+  function renderCriterios(entry, hijo) {
+    let html = entry.criterio
+      ? '<div class="text-muted small">' +
+        (hijo ? '↳ ' + app.escapeHtml(entry.label) + ': ' : 'Criterio: ') +
+        app.escapeHtml(entry.criterio) + '</div>'
+      : '';
+    (entry.hijos || []).forEach((child) => {
+      html += renderCriterios(child, true);
+    });
+    return html;
+  }
+
   function renderChecklist(containerId, entries, claseCheckbox) {
     const cont = document.getElementById(containerId);
     if (!cont) return;
@@ -97,6 +109,7 @@
           app.escapeHtml(entry.label) +
           hijosTxt +
           '</label>' +
+          renderCriterios(entry) +
           '</div>'
         );
       })
@@ -349,6 +362,8 @@
             ')</span>'
           : '';
         const id = 'bkImpTabla_' + n.key;
+        const catalogo = categoriaLabel === 'Trabajo' ? catalogoTrabajo : catalogoCatalogos;
+        const criterio = catalogo.find((entry) => entry.key === n.key);
         return (
           '<div class="form-check">' +
           '<input class="form-check-input bk-tabla-importar" type="checkbox" value="' +
@@ -368,6 +383,7 @@
           ' fila(s))' +
           hijosTxt +
           '</label>' +
+          (criterio ? renderCriterios(criterio) : '') +
           '</div>'
         );
       })
@@ -517,7 +533,8 @@
           'Eliminar datos exportados',
           'Esta acción eliminará de forma <strong>permanente</strong> los registros ya exportados en <code>' +
             (ultimaExportacion ? app.escapeHtml(ultimaExportacion.rutaRelativa) : '') +
-            '</code>. Esta operación no se puede deshacer. ¿Desea continuar?',
+            '</code>, incluidos los padres necesarios aunque estén fuera del rango. ' +
+            'Esta operación no se puede deshacer. ¿Desea continuar?',
           ejecutarEliminarExportado
         );
       });

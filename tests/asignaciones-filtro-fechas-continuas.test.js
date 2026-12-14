@@ -106,6 +106,175 @@ test('un rango sin actividades seleccionadas exige actividad cada día en modo c
   assert.equal(grid.matches(row([activity(1), null, activity(3)])), true);
 });
 
+test('propone las fechas del cuadrante sin filtrar y las restablece al cambiar o limpiar', async () => {
+  class Input {
+    constructor() {
+      this.dataset = {};
+      this.listeners = {};
+      this.value = '';
+    }
+    addEventListener(event, callback) { this.listeners[event] = callback; }
+    trigger(event) { this.listeners[event]({ target: this }); }
+  }
+  const ids = [
+    'asigActividadFilterFechaInicio', 'asigActividadFilterFechaFin',
+    'asigActividadFilterApply', 'asigActividadFilterClear', 'asigClearAllFilters',
+  ];
+  const elements = Object.fromEntries(ids.map((id) => [id, new Input()]));
+  const state = {
+    selectedActividadIds: [],
+    actividadFechaInicio: '',
+    actividadFechaFin: '',
+    cuadranteSeleccionado: { id: 1, fecha_inicio: '2026-12-28', fecha_fin: '2027-01-24' },
+  };
+  const app = {
+    _asig: {
+      getPeriodo: () => ({}),
+      showAlert() {},
+      updateSearchSummary() {},
+    },
+    asignacionesState: state,
+  };
+  const file = path.join(__dirname, '..', 'public', 'js', 'dashboard-asignaciones.js');
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    window: { GRS1Dashboard: app },
+    document: {
+      getElementById: (id) => elements[id] || null,
+      addEventListener() {},
+      querySelector() { return null; },
+    },
+    HTMLInputElement: Input,
+    setInterval() { return 1; },
+  });
+  app.setupAsignacionesEventListeners();
+  const inicio = elements.asigActividadFilterFechaInicio;
+  const fin = elements.asigActividadFilterFechaFin;
+  assert.equal(inicio.value, '2026-12-28');
+  assert.equal(fin.value, '2027-01-24');
+  assert.equal(inicio.min, '2026-12-28');
+  assert.equal(fin.max, '2027-01-24');
+  assert.equal(state.actividadFechaInicio, '');
+  assert.equal(state.actividadFechaFin, '');
+  assert.equal(cargarGrid(state).matches({ 'dia_2027-01-01': null }), true);
+
+  inicio.value = '2027-01-03';
+  fin.value = '2027-01-10';
+  elements.asigActividadFilterApply.trigger('click');
+  await app.loadAsignacionesCuadrante();
+  assert.equal(inicio.value, '2027-01-03');
+  assert.equal(fin.value, '2027-01-10');
+  assert.equal(state.actividadFechaInicio, '2027-01-03');
+
+  elements.asigActividadFilterClear.trigger('click');
+  assert.equal(inicio.value, '2026-12-28');
+  assert.equal(fin.value, '2027-01-24');
+  assert.equal(state.actividadFechaInicio, '');
+  assert.equal(state.actividadFechaFin, '');
+
+  inicio.value = '2027-01-03';
+  fin.value = '2027-01-10';
+  elements.asigActividadFilterApply.trigger('click');
+  state.cuadranteSeleccionado = { id: 2, fecha_inicio: '2027-01-25', fecha_fin: '2027-02-21' };
+  await app.loadAsignacionesCuadrante();
+  assert.equal(inicio.value, '2027-01-25');
+  assert.equal(fin.value, '2027-02-21');
+  assert.equal(state.actividadFechaInicio, '');
+  assert.equal(state.actividadFechaFin, '');
+  assert.equal(inicio.min, '2027-01-25');
+  assert.equal(fin.max, '2027-02-21');
+
+  elements.asigClearAllFilters.trigger('click');
+  assert.equal(inicio.value, '2027-01-25');
+  assert.equal(fin.value, '2027-02-21');
+  state.cuadranteSeleccionado = null;
+  await app.loadAsignacionesCuadrante();
+  assert.equal(inicio.value, '');
+  assert.equal(fin.value, '');
+  assert.equal(inicio.min, '');
+  assert.equal(fin.max, '');
+
+  state.cuadranteDays = [{ key: '2025-01-01' }];
+  state.cuadranteSeleccionado = {
+    id: 3,
+    dias: [{ fecha: '2027-03-07' }, { fecha: '2027-02-22' }],
+  };
+  await app.loadAsignacionesCuadrante();
+  assert.equal(inicio.value, '2027-02-22');
+  assert.equal(fin.value, '2027-03-07');
+  state.cuadranteSeleccionado = { id: 4, dias: [] };
+  await app.loadAsignacionesCuadrante();
+  assert.equal(inicio.value, '');
+  assert.equal(fin.value, '');
+});
+
+test('la búsqueda general espera a Intro y limpiar filtros descarta el texto pendiente', () => {
+  class Input {
+    constructor() {
+      this.dataset = {};
+      this.listeners = {};
+      this.value = '';
+    }
+    addEventListener(event, callback) { this.listeners[event] = callback; }
+    trigger(event, properties = {}) {
+      let prevented = false;
+      if (this.listeners[event]) this.listeners[event]({
+        ...properties, target: this, preventDefault() { prevented = true; },
+      });
+      return prevented;
+    }
+  }
+  const search = new Input();
+  const clear = new Input();
+  const elements = { asigSearchAgente: search, asigClearAllFilters: clear };
+  let applied = 0;
+  let selectionsCleared = 0;
+  const app = {
+    _asig: {
+      tabulatorReady: true,
+      tabulator: { clearHeaderFilter() {} },
+      applyAsigAdvancedFilters() { applied++; },
+      clearAsigSelection() { selectionsCleared++; },
+    },
+    asignacionesState: { searchTerm: 'anterior', selectedActividadIds: [1] },
+  };
+  const file = path.join(__dirname, '..', 'public', 'js', 'dashboard-asignaciones.js');
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    window: { GRS1Dashboard: app },
+    document: {
+      getElementById: (id) => elements[id] || null,
+      addEventListener() {},
+      querySelector() { return null; },
+    },
+    HTMLInputElement: Input,
+    setInterval() { return 1; },
+  });
+  app.setupAsignacionesEventListeners();
+  app.setupAsignacionesEventListeners();
+  assert.equal(search.value, 'anterior');
+  search.value = 'nuevo valor';
+  search.trigger('input');
+  search.trigger('keydown', { key: 'o' });
+  search.trigger('keydown', { key: 'Enter', isComposing: true });
+  assert.equal(app.asignacionesState.searchTerm, 'anterior');
+  assert.equal(applied, 0);
+  assert.equal(selectionsCleared, 0);
+  assert.equal(search.trigger('keydown', { key: 'Enter' }), true);
+  assert.equal(app.asignacionesState.searchTerm, 'nuevo valor');
+  assert.equal(applied, 1);
+  assert.equal(selectionsCleared, 1);
+  search.value = '';
+  search.trigger('input');
+  assert.equal(app.asignacionesState.searchTerm, 'nuevo valor');
+  search.trigger('keydown', { key: 'Enter' });
+  assert.equal(app.asignacionesState.searchTerm, '');
+  assert.equal(applied, 2);
+  search.value = 'pendiente';
+  clear.trigger('click');
+  assert.equal(search.value, '');
+  assert.equal(app.asignacionesState.searchTerm, '');
+  assert.equal(applied, 3);
+});
+
 test('el campo numérico se aplica al filtrar y ambos botones de limpieza lo ponen a 0', () => {
   class Input {
     constructor() {

@@ -44,7 +44,8 @@
                     cuadrantes SIGO para trabajar a futuro.
                 </p>
                 <p class="text-muted mb-0">
-                    La planificación puede realizarse entre <strong>1 y 3 meses</strong>.
+                    La planificación puede realizarse entre cualquier periodo recomendado, generalmente de <strong>1 y 3
+                        meses</strong>.
                 </p>
             </div>
         </div>
@@ -72,17 +73,18 @@
                         editable.</li>
                     <li>En la cabecera izquierda seleccionamos el plan, los meses a visualizar (<strong>1 a 3
                             meses</strong>) y la versión de borrador.</li>
-                    <li>Se muestra un grid con todos los agentes disponibles ordenados por <strong>escalafón</strong>.
+                    <li>Se muestra un grid con todos los agentes activos (de alta en el sistema y no "rebajados de
+                        servicio"), ordenados por <strong>escalafón</strong>.
                     </li>
 
-                    <li><strong>Servicio Individual:</strong> botón derecho sobre una celda y elegir servicio.</li>
+                    <li><strong>Actividad Individual:</strong> botón derecho sobre una celda y elegir actividad.</li>
 
-                    <li><strong>Servicio Masiva Continua:</strong> clic izquierdo y arrastrar; luego botón derecho y
-                        elegir servicio.</li>
-                    <ol>Con Ctrl + clic izquierdo, se pueden seleccionar celdas alternas para asignar una servicio a
+                    <li><strong>Actividad Masiva Continua:</strong> clic izquierdo y arrastrar; luego botón derecho y
+                        elegir actividad.</li>
+                    <ol>Con Ctrl + clic izquierdo, se pueden seleccionar celdas alternas para asignar una actividad a
                         intervalos regulares (p. ej., cada 2 días).</ol>
                     <ol> Con Shift + clic izquierdo, se pueden seleccionar celdas consecutivas para asignar una
-                        servicio a
+                        actividad a
                         un rango de días. Se pueden marcar para una fila, una columna o un bloque de celdas.</ol>
                     <li><strong class="text-danger">Ojo con los filtros: las filas filtradas no se verán afectadas por
                             asignaciones masivas.</strong></li>
@@ -105,28 +107,28 @@
 
                 <p class="text-muted">
                     En el panel izquierdo disponemos de un <strong>filtro de búsqueda</strong> para localizar agentes
-                    según servicio y fechas.
+                    según actividad y fechas. Podemos indicar un número de dias consecutivos sobre los que queremos
+                    filtrar. Esto permite buiscar agentes con la actividad seleccionada en un periodo continuo, evitando
+                    resultados dispersos.
+                    Podemos seleccionar varias actividades a la vez para filtrar, el sistema buscará servicios según:
+                    <strong>A</strong> o <strong>B</strong> o <strong>C</strong>.
                 </p>
 
                 <ul class="small">
                     <li>Indicamos las fechas de Inicio y Fin</li>
-                    <li>Seleccionamos el servicio a filtrar (p. ej., “DA - Descanso Acumulado”)</li>
-                    <li>El resultado muestra los agentes que tienen ese servicio asignado en algún día del rango de fechas
+                    <li>Seleccionamos la(s) actividad(es) a filtrar (p. ej., “DA - Descanso Acumulado”)</li>
+                    <li>Indicamos el número de días consecutivos sobre los que queremos filtrar.</li>
+                    <li>El resultado muestra los agentes que tienen esa actividad asignada en el rango de fechas
                         indicado.</li>
-                    <li><strong>Fechas continuas:</strong> Campo numérico. Con 0 no se exigen días consecutivos. Con un número N,
-                        una misma actividad seleccionada debe estar asignada al menos N días seguidos dentro del rango.
-                        «Con Actividad» y «Sin Actividad» también se comprueban en rachas de N días consecutivos. Sin actividades
-                        marcadas, busca agentes con alguna actividad en una racha de N días. Las opciones seleccionadas se
-                        combinan con O. Pulsa buscar para aplicar el filtro.</li>
                     <li>Si queremos eliminar el filtro, pulsamos el botón de “Limpiar".
                         <ol><strong class="text-danger">Si no vemos resultados, revisar el filtro de fechas que esta
                                 activo.</strong></ol>
                     </li>
                     <li>Como opciones especiales disponemos de los siguientes opciones:</li>
-                    <ol><strong>"Con Actividad":</strong> Muestra agentes con cualquier servicio asignado en algún día del rango de
+                    <ol><strong>"Con Actividad":</strong> Muestra agentes con cualquier actividad asignada en el rango
+                        de fechas indicado.</ol>
+                    <ol><strong>"Sin Actividad":</strong> Muestra agentes sin ninguna actividad asignada en el rango de
                         fechas indicado.</ol>
-                    <ol><strong>"Sin Actividad":</strong> Muestra agentes sin servicio asignado en al menos un día del rango de
-                        fechas indicado.</ol>
-                    <li><strong>Nota:</strong> El filtro "Sin Servicio", se puede combinar con actividades "sueltas" (
-                        Sin servicio o algunas en particular).</li>
+                    <li><strong>Nota:</strong> El filtro "Sin Actividad", se puede combinar con actividades "sueltas" (
+                        Sin actividad o algunas en particular).</li>
                 </ul>

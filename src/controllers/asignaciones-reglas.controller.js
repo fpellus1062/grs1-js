@@ -196,6 +196,7 @@ exports.getLedgerSaldosMensuales = async (req, res, next) => {
       mes: parseOptionalNumber(req.query.mes),
       agente_id: req.query.agente_id ? Number(req.query.agente_id) : null,
     });
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, saldos });
   } catch (error) {
     next(
@@ -228,6 +229,13 @@ exports.exportLedgerSaldosExcel = async (req, res, next) => {
       { header: 'Total devengado', key: 'total_devengado', width: 16 },
       { header: 'Total disfrutado', key: 'total_disfrutado', width: 16 },
       { header: 'Saldo final', key: 'saldo_final', width: 14 },
+      { header: 'Saldo especial', key: 'saldo_especial', width: 16 },
+      { header: 'Saldo normal', key: 'saldo_normal', width: 16 },
+      { header: 'Devengados especiales', key: 'devengado_especial', width: 24 },
+      { header: 'Disfrutados especiales', key: 'disfrutado_especial', width: 24 },
+      { header: 'Devengados normales', key: 'devengado_normal', width: 24 },
+      { header: 'Disfrutados normales', key: 'disfrutado_normal', width: 24 },
+      { header: 'Saldo total', key: 'saldo_total', width: 16 },
     ];
 
     saldos.forEach((row) => {
@@ -241,6 +249,13 @@ exports.exportLedgerSaldosExcel = async (req, res, next) => {
         total_devengado: Number(row.total_devengado || 0),
         total_disfrutado: Number(row.total_disfrutado || 0),
         saldo_final: Number(row.saldo_final || 0),
+        saldo_especial: Number(row.saldo_especial || 0),
+        saldo_normal: Number(row.saldo_normal || 0),
+        devengado_especial: Number(row.devengado_especial || 0),
+        disfrutado_especial: Number(row.disfrutado_especial || 0),
+        devengado_normal: Number(row.devengado_normal || 0),
+        disfrutado_normal: Number(row.disfrutado_normal || 0),
+        saldo_total: Number(row.saldo_total || 0),
       });
 
       const bgArgb = toExcelArgb(row.empleo_color);
@@ -260,7 +275,7 @@ exports.exportLedgerSaldosExcel = async (req, res, next) => {
     });
 
     ws.getRow(1).font = { bold: true };
-    ['D', 'E', 'F', 'G'].forEach((col) => {
+    ['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N'].forEach((col) => {
       ws.getColumn(col).numFmt = '0.00';
     });
 
@@ -314,6 +329,7 @@ exports.getLedgerMovimientos = async (req, res, next) => {
       agente_id: Number(req.query.agente_id),
       empleo_id: req.query.empleo_id ? String(req.query.empleo_id) : null,
     });
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, movimientos });
   } catch (error) {
     next(

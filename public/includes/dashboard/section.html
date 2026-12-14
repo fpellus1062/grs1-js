@@ -16,6 +16,13 @@
     color: #fd7e14;
   }
 
+  .dash-carga-controls { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .dash-carga-pelotones { max-height: 10rem; overflow: auto; min-width: 13rem; }
+  .dash-carga-grid { display: grid; grid-template-columns: repeat(2, minmax(300px, 1fr)); gap: .5rem; overflow-x: auto; }
+  .dash-carga-grid section { min-width: 0; }
+  .dash-carga-matrix { overflow-x: auto; overflow-y: hidden; border: 1px solid #dee2e6; border-radius: .25rem; }
+  .dash-carga-legend { background: linear-gradient(to right, #eef7ff, #0b5394); width: 6rem; height: .6rem; display: inline-block; vertical-align: middle; }
+
   .dash-select-fuente {
     width: auto;
     min-width: 150px;
@@ -272,13 +279,13 @@
         <div class="card-body p-2 d-flex flex-column dash-chart-panel-body-lg">
           <div id="chartGrupoNivel3StackPlaceholder" class="text-center text-muted py-5 dash-chart-placeholder">
             <i class="bi bi-bar-chart d-block fs-1 opacity-25 mb-2"></i>
-            Selecciona la fuente para ver los servicios apilados por fecha.
+            Selecciona la fuente para ver los grupos apilados por fecha.
           </div>
           <div id="chartGrupoNivel3StackLoading" class="text-center text-muted py-4 dash-loading-hidden">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>Cargando servicios...
+            <div class="spinner-border spinner-border-sm me-2" role="status"></div>Cargando grupos...
           </div>
           <div id="chartGrupoNivel3Stack" class="dash-chart-grid dash-chart-grid-lg dash-chart-hidden"></div>
-          <div class="text-muted small px-2">Cada agente se cuenta una vez por servicio y fecha; puede aparecer en varios tramos.</div>
+          <div class="text-muted small px-2">Cada agente se cuenta una vez por grupo y fecha; puede aparecer en varios grupos.</div>
         </div>
       </div>
     </div>
@@ -354,21 +361,44 @@
     </div>
   </div>
 
-  <!-- ── Fila 3: Pernoctas por cuadrante ───────────────────────────────────── -->
+  <!-- ── Fila 3: Carga anual por cuadrante ────────────────────────────────── -->
   <div class="row g-3">
     <div class="col-12">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-header bg-white border-bottom py-2 px-3 d-flex align-items-center gap-2 flex-wrap">
           <span class="fw-semibold small me-auto">
-            <i class="bi bi-moon-stars-fill me-1 dash-icon-blue"></i>
-            Pernoctas por cuadrante
+            <i class="bi bi-grid-3x3-gap me-1 dash-icon-blue"></i>
+            Carga de servicios por cuadrante
           </span>
-          <span class="dash-chart-context" id="dashPernoctasInfo"
-            title="Una pernocta por agente y fecha. Para cada cuadrante se usa el borrador seleccionado o el canónico; si no existe, el más reciente. El color indica si el periodo tiene un canónico o definitivo."></span>
+          <span class="dash-chart-context">Año seleccionado · Asignaciones definitivas · Cuadrantes completos</span>
         </div>
-        <div class="card-body p-2 d-flex align-items-center justify-content-center">
-          <div id="chartPernoctasPlaceholder" class="text-center text-muted py-4 dash-chart-placeholder">Cargando pernoctas...</div>
-          <div id="chartPernoctas" class="dash-chart-fixed dash-chart-fixed-lg dash-chart-hidden"></div>
+        <div class="card-body p-2">
+          <div class="dash-carga-controls mb-2">
+            <details class="border rounded px-2 py-1 small">
+              <summary id="dashCargaPelotonesSummary">Pelotones</summary>
+              <div class="d-flex gap-2 my-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="dashCargaTodos">Todos</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="dashCargaNinguno">Ninguno</button>
+              </div>
+              <div id="dashCargaPelotones" class="dash-carga-pelotones"></div>
+            </details>
+            <div class="d-flex align-items-center gap-1">
+              <label for="dashCargaMedida" class="small">Medida</label>
+              <select id="dashCargaMedida" class="form-select form-select-sm">
+                <option value="total">Total de servicios</option>
+                <option value="media">Media por agente</option>
+              </select>
+            </div>
+            <details class="small text-muted">
+              <summary>Cómo se calcula</summary>
+              Cada servicio es una actividad asignada a un agente en un día, agrupada por su grupo directo.
+              La media divide los servicios entre los agentes del pelotón con alguna asignación en el cuadrante.
+              Se utiliza el pelotón actual de cada agente. El color gris indica que no hay agentes asignados.
+            </details>
+            <div id="dashCargaLeyenda" class="small text-muted" hidden></div>
+          </div>
+          <div id="dashCargaStatus" class="text-muted small" role="status">Cargando carga anual...</div>
+          <div id="dashCargaMatrices" class="dash-carga-grid"></div>
         </div>
       </div>
     </div>

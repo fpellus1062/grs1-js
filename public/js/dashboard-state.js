@@ -140,7 +140,7 @@ window.GRS1Dashboard = {
   },
 
   includes: [
-    { id: 'dashboardSection', path: 'includes/dashboard/section.html?v=20261127a' },
+    { id: 'dashboardSection', path: 'includes/dashboard/section.html?v=20261210c' },
     { id: 'actividadesSection', path: 'includes/actividades/section.html' },
     { id: 'gruposSection', path: 'includes/grupos/section.html' },
     {

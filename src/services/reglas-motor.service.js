@@ -27,8 +27,8 @@
 
 'use strict';
 
-const { randomUUID } = require('crypto');
 const reglasService = require('./asignaciones-reglas.service');
+const { BOLSA_SQL, bolsaDeRegla } = require('../utils/bolsaDevengo');
 
 // ── Helpers internos ──────────────────────────────────────────────────────────
 
@@ -130,6 +130,7 @@ async function resolveRegla(
     fechaHasta,
     diasTrabajados,
     reglaIdsIncluir,
+    categoriaRegla,
   }
 ) {
   const empNorm = normalizeEmpleoId(empleoId);
@@ -153,11 +154,12 @@ async function resolveRegla(
     diasOrder = 'r.condicion_dias DESC,';
   }
 
-  let categoriaWhere =
-    "AND (r.categoria_regla IS NULL OR r.categoria_regla = 'Regla_Normal')";
+  let categoriaWhere = categoriaRegla === 'Regla_Especial'
+    ? "AND r.categoria_regla = 'Regla_Especial'"
+    : "AND (r.categoria_regla IS NULL OR r.categoria_regla = 'Regla_Normal')";
   if (reglaIds.length) {
     params.push(reglaIds);
-    categoriaWhere = `AND r.id = ANY($${params.length}::int[])`;
+    categoriaWhere += ` AND r.id = ANY($${params.length}::int[])`;
   }
 
   const { rows } = await client.query(
@@ -198,11 +200,10 @@ async function resolveRegla(
           OR (r.grupo_id IS NOT NULL AND EXISTS (SELECT 1 FROM grp WHERE grp.id_grupo = r.grupo_id))
         )
         ${diasWhere}
-      ORDER BY scope_rank ASC, group_depth ASC, empleo_rank ASC, ${diasOrder} r.prioridad ASC, r.id DESC
-      LIMIT 1`,
+      ORDER BY scope_rank ASC, group_depth ASC, empleo_rank ASC, ${diasOrder} r.prioridad ASC, r.id DESC`,
     params
   );
-  return rows[0] || null;
+  return rows;
 }
 
 /**
@@ -254,7 +255,7 @@ function resolverFechasMovimientoDesdeAsignadas({ fechasAsignadas, condicionTipo
   return out;
 }
 
-async function getSaldoAnterior({ arsUnidadId, agenteId, empleoId, fecha }) {
+async function getSaldoAnterior({ arsUnidadId, agenteId, empleoId, fecha, bolsa = 'normal' }) {
   const db = require('../config/db');
   const empleoIdNormalized = normalizeEmpleoId(empleoId);
   const result = await db.query(
@@ -263,8 +264,9 @@ async function getSaldoAnterior({ arsUnidadId, agenteId, empleoId, fecha }) {
       WHERE ars_unidad_id::text = $1::text
         AND agente_id = $2
         AND COALESCE(empleo_id::text, '__NULL__') = COALESCE($3::text, '__NULL__')
+        AND ${BOLSA_SQL} = $5
         AND fecha < $4::date`,
-    [arsUnidadId, agenteId, empleoIdNormalized, fecha]
+    [arsUnidadId, agenteId, empleoIdNormalized, fecha, bolsa]
   );
 
   return Number(result.rows[0]?.saldo || 0);
@@ -456,6 +458,7 @@ exports.calcularPreviewImpacto = async function calcularPreviewImpacto(input, ar
         ? Boolean(ov.excluir_festivos)
         : true,
       prioridad: ov.prioridad != null ? Number(ov.prioridad) : 0,
+      categoria_regla: ov.categoria_regla || null,
       activo: true,
     };
   } else {
@@ -483,11 +486,13 @@ exports.calcularPreviewImpacto = async function calcularPreviewImpacto(input, ar
     }
   }
 
+  const bolsa = bolsaDeRegla(regla.categoria_regla);
   const saldoAnterior = await getSaldoAnterior({
     arsUnidadId,
     agenteId: agente.agente_id,
     empleoId: agente.empleo_id || null,
     fecha,
+    bolsa,
   });
 
   let crucesFestivos = 0;
@@ -551,8 +556,7 @@ exports.calcularPreviewImpacto = async function calcularPreviewImpacto(input, ar
   const cantidad = Number((factor * modulos).toFixed(2));
   const tipoMovimiento = normalizeTipoMovimiento(regla.tipo_movimiento);
   regla.tipo_movimiento = tipoMovimiento;
-  const signo =
-    tipoMovimiento === 'disfrute' ? -1 : 1;
+  const signo = tipoMovimiento === 'devengo' ? 1 : -1;
 
   const saldoProyectado = Number((saldoAnterior + signo * cantidad).toFixed(2));
   const impacto = Number((signo * cantidad).toFixed(2));
@@ -566,6 +570,7 @@ exports.calcularPreviewImpacto = async function calcularPreviewImpacto(input, ar
       empleo_nombre: agente.empleo_nombre,
     },
     regla,
+    bolsa,
     cantidad,
     impacto,
     modulos,
@@ -589,8 +594,8 @@ exports.calcularPreviewImpacto = async function calcularPreviewImpacto(input, ar
  * Flujo:
  *   0. Elimina la proyección provisional previa del borrador para que el recálculo sea idempotente.
  *   1. Agrupa asignaciones por (agente, empleo, actividad).
- *   2. Para cada grupo: selecciona la regla más específica (con filtro condicion_dias),
- *      calcula la cantidad total y persiste movimientos por CADA día que devenga/disfruta.
+ * 2. Para cada grupo: aplica las reglas por orden de especificidad a los días
+ *      correspondientes y persiste los movimientos de devengo/disfrute.
  *   3. Recalcula saldos_mensuales para todos los agentes/empleos afectados.
  *
  * @param {object} client  - Cliente pg con transacción activa.
@@ -610,37 +615,54 @@ exports.procesarBorradorCompleto = async function procesarBorradorCompleto(
   mes,
   options = {}
 ) {
-  const consolidacionRunId = randomUUID();
   const saldosAActualizar = new Set();
   const processedAgentDayKeys = new Set();
   const reglaIdsIncluir = Array.isArray(options.reglaIdsIncluir)
     ? options.reglaIdsIncluir
     : null;
 
+  const { rows: reglasDisponibles } = await client.query(
+    `SELECT EXISTS (
+       SELECT 1 FROM asignaciones_reglas WHERE ars_unidad_id::text = $1::text
+     ) AS existen`,
+    [arsId]
+  );
+  if (!reglasDisponibles[0].existen) {
+    throw new Error('No hay reglas de devengo para la unidad; no se ha recalculado el ledger');
+  }
+
   // La proyección del borrador es recalculable: se reemplaza completa en cada corrida.
-  await client.query(
+  const { rows: movimientosAnteriores } = await client.query(
     `DELETE FROM asignaciones_ledger_movimientos
       WHERE ars_unidad_id::text = $1::text
         AND borrador_id = $2
-        AND origen = 'borrador'`,
+        AND origen = 'borrador'
+      RETURNING agente_id, empleo_id, anio, mes`,
     [arsId, borradorId]
   );
+  for (const movimiento of movimientosAnteriores) {
+    saldosAActualizar.add(JSON.stringify({
+      agente_id: movimiento.agente_id,
+      empleo_id: movimiento.empleo_id || null,
+      anio: Number(movimiento.anio),
+      mes: Number(movimiento.mes),
+    }));
+  }
 
   // 1. Obtener grupos de asignaciones.
   const grupos = await getGruposAsignacion(client, borradorId, arsId);
 
-  if (!grupos.length) {
-    return 0;
-  }
-
   let insertados = 0;
 
   // 2. Procesar cada grupo.
-  for (const grupo of grupos) {
+  const gruposPorCategoria = ['Regla_Normal', 'Regla_Especial'].flatMap(
+    (categoriaRegla) => grupos.map((grupo) => ({ categoriaRegla, grupo }))
+  );
+  for (const { categoriaRegla, grupo } of gruposPorCategoria) {
     const { agente_id, empleo_id, actividad_id, dias_trabajados, fecha_min, fecha_max } = grupo;
 
     // 3a. Buscar regla con resolución de solapamiento modular.
-    const regla = await resolveRegla(client, {
+    const reglas = await resolveRegla(client, {
       arsId,
       actividadId: Number(actividad_id),
       empleoId: empleo_id || null,
@@ -648,188 +670,193 @@ exports.procesarBorradorCompleto = async function procesarBorradorCompleto(
       fechaHasta: fecha_max,
       diasTrabajados: dias_trabajados,
       reglaIdsIncluir,
+      categoriaRegla,
     });
-    if (!regla) continue;
+    const fechasProcesadasActividad = new Set();
+    for (const regla of reglas) {
+      const condicionAlcance = String(regla.condicion_alcance || 'cualquier_actividad');
+      const dedupeByScope = condicionAlcance !== 'actividad';
 
-    const condicionAlcance = String(regla.condicion_alcance || 'cualquier_actividad');
-    const dedupeByScope = condicionAlcance !== 'actividad';
-
-    const fechasAplicables = await reglasService.getDiasBorrador({
-      arsUnidadId: arsId,
-      borradorId,
-      agenteId: Number(agente_id),
-      condicionAlcance: regla.condicion_alcance || 'cualquier_actividad',
-      actividadIdFiltro: regla.actividad_id || null,
-      grupoIdFiltro: regla.grupo_id || null,
-      excluirFestivos: Boolean(regla.excluir_festivos),
-      tipoDia: regla.tipo_dia,
-    });
-
-    const fechasAplicablesEfectivas = dedupeByScope
-      ? fechasAplicables.filter((fecha) => {
-          const fechaIso = String(fecha).slice(0, 10);
-          const key = [
-            String(arsId),
-            String(borradorId),
-            String(agente_id),
-            String(empleo_id || ''),
-            fechaIso,
-          ].join('|');
-          if (processedAgentDayKeys.has(key)) return false;
-          processedAgentDayKeys.add(key);
-          return true;
-        })
-      : fechasAplicables;
-
-    if (!fechasAplicablesEfectivas.length) {
-      continue;
-    }
-
-    // 3b. Calcular cantidad alineada con preview.
-    const calculo = await calcularCantidad(
-      regla,
-      { ...grupo, fechas: fechasAplicablesEfectivas },
-      fechasAplicablesEfectivas
-    );
-    if (!calculo.cantidad || calculo.cantidad <= 0) continue;
-
-    const signo = regla.tipo_movimiento === 'devengo' ? 1 : -1;
-
-    let fechasMovimiento = [];
-    if (regla.aplica_cruce_festivo) {
-      fechasMovimiento = fechasAplicablesEfectivas;
-    } else {
-      fechasMovimiento = resolverFechasMovimientoDesdeAsignadas({
-        fechasAsignadas: fechasAplicablesEfectivas,
-        condicionTipo: regla.condicion_tipo,
-        condicionDias: regla.condicion_dias,
+      const fechasAplicables = await reglasService.getDiasBorrador({
+        arsUnidadId: arsId,
+        borradorId,
+        agenteId: Number(agente_id),
+        condicionAlcance: regla.condicion_alcance || 'cualquier_actividad',
+        actividadIdFiltro: regla.actividad_id || null,
+        grupoIdFiltro: regla.grupo_id || null,
+        excluirFestivos: Boolean(regla.excluir_festivos),
+        soloFestivos: Boolean(regla.aplica_cruce_festivo),
+        tipoDia: regla.tipo_dia,
+        client,
       });
-    }
 
-    if (!fechasMovimiento.length) continue;
-    if (Number(calculo.modulos) > 0 && fechasMovimiento.length !== Number(calculo.modulos)) {
-      fechasMovimiento = fechasMovimiento.slice(0, Number(calculo.modulos));
-    }
-    const cantidadesPorMovimiento = repartirCantidadPorMovimientos(
-      Number(calculo.cantidad),
-      fechasMovimiento.length
-    );
-
-    const fechaMinAplicable = fechasAplicablesEfectivas.length
-      ? String(fechasAplicablesEfectivas[0]).slice(0, 10)
-      : fecha_min;
-    const fechaMaxAplicable = fechasAplicablesEfectivas.length
-      ? String(fechasAplicablesEfectivas[fechasAplicablesEfectivas.length - 1]).slice(0, 10)
-      : fecha_max;
-    const actividadContexto = dedupeByScope ? null : Number(actividad_id);
-    const diasContexto = dedupeByScope
-      ? Number(fechasAplicablesEfectivas.length)
-      : Number(dias_trabajados);
-
-    // 3d. Metadata base para auditoría.
-    const metadataBase = {
-      origen: 'borrador',
-      automatico: true,
-      calculado_por_regla: true,
-      motor: 'reglas-motor/v2',
-      contexto: {
-        borrador_id: Number(borradorId),
-        ars_unidad_id: arsId,
-        agente_id: Number(agente_id),
-        empleo_id: empleo_id || null,
-        actividad_id: actividadContexto,
-        fecha_min: fechaMinAplicable,
-        fecha_max: fechaMaxAplicable,
-        dias_trabajados: diasContexto,
-        anio,
-        mes,
-      },
-      regla: {
-        id: Number(regla.id),
-        tipo_movimiento: regla.tipo_movimiento,
-        valor: Number(regla.valor),
-        condicion_dias: Number(regla.condicion_dias),
-        condicion_tipo: regla.condicion_tipo,
-        aplica_cruce_festivo: Boolean(regla.aplica_cruce_festivo),
-        prioridad: Number(regla.prioridad),
-      },
-      calculo: {
-        ...calculo,
-        signo,
-      },
-    };
-
-    // 3e. Persistir un movimiento por cada día de devengo/disfrute.
-    for (let i = 0; i < fechasMovimiento.length; i++) {
-      const fechaMovimiento = fechasMovimiento[i];
-      const cantidadMovimiento = Number(cantidadesPorMovimiento[i] || 0);
-      if (!cantidadMovimiento || cantidadMovimiento <= 0) continue;
-
-      const { rows: saldoRowsDia } = await client.query(
-        `SELECT COALESCE(SUM(signo * cantidad_dias), 0)::numeric(12,2) AS saldo
-           FROM asignaciones_ledger_movimientos
-          WHERE ars_unidad_id::text = $1::text
-            AND agente_id = $2
-            AND COALESCE(empleo_id::text, '__NULL__') = COALESCE($3::text, '__NULL__')
-            AND fecha < $4::date`,
-        [arsId, agente_id, empleo_id || null, fechaMovimiento]
-      );
-      const saldoAntesDia = Number(saldoRowsDia[0]?.saldo || 0);
-      const saldoDespuesDia = Number(
-        (saldoAntesDia + signo * cantidadMovimiento).toFixed(2)
+      const scopeKey = (fecha) => [
+        String(arsId),
+        String(borradorId),
+        String(agente_id),
+        String(empleo_id || ''),
+        categoriaRegla,
+        String(fecha).slice(0, 10),
+      ].join('|');
+      const fechasAplicablesEfectivas = fechasAplicables.filter((fecha) =>
+        !fechasProcesadasActividad.has(String(fecha).slice(0, 10)) &&
+        (!dedupeByScope || !processedAgentDayKeys.has(scopeKey(fecha)))
       );
 
-      const metadata = {
-        ...metadataBase,
-        calculo: {
-          ...metadataBase.calculo,
-          impacto: Number((signo * cantidadMovimiento).toFixed(2)),
-          saldo_antes: saldoAntesDia,
-          saldo_despues: saldoDespuesDia,
-          cantidad_movimiento: cantidadMovimiento,
-          indice_movimiento: i + 1,
-          total_movimientos: fechasMovimiento.length,
-        },
-        fecha_movimiento: fechaMovimiento,
-      };
+      if (!fechasAplicablesEfectivas.length) {
+        continue;
+      }
 
-      const sourceKey = `borrador:${borradorId}:run:${consolidacionRunId}:${agente_id}:dia:${actividad_id}:${fechaMovimiento}`;
+      // 3b. Calcular cantidad alineada con preview.
+      const calculo = await calcularCantidad(
+        regla,
+        { ...grupo, fechas: fechasAplicablesEfectivas },
+        fechasAplicablesEfectivas
+      );
+      if (!calculo.cantidad || calculo.cantidad <= 0) continue;
 
-      await client.query(
-        `INSERT INTO asignaciones_ledger_movimientos
-            (ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
-             borrador_id, anio, mes, fecha, origen, tipo_movimiento,
-             signo, cantidad_dias, saldo_antes, saldo_despues,
-             source_kind, source_key, metadata, usuario_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,'borrador',$10,$11,$12,$13,$14,
-           'borrador',$15,$16::jsonb,$17)`,
-        [
-          arsId,
-          agente_id,
-          empleo_id || null,
-          actividad_id,
-          regla.id,
-          borradorId,
+      const signo = regla.tipo_movimiento === 'devengo' ? 1 : -1;
+      const bolsa = bolsaDeRegla(regla.categoria_regla);
+
+      let fechasMovimiento = [];
+      if (regla.aplica_cruce_festivo) {
+        fechasMovimiento = fechasAplicablesEfectivas;
+      } else {
+        fechasMovimiento = resolverFechasMovimientoDesdeAsignadas({
+          fechasAsignadas: fechasAplicablesEfectivas,
+          condicionTipo: regla.condicion_tipo,
+          condicionDias: regla.condicion_dias,
+        });
+      }
+
+      if (!fechasMovimiento.length) continue;
+      for (const fecha of fechasAplicablesEfectivas) {
+        fechasProcesadasActividad.add(String(fecha).slice(0, 10));
+        if (dedupeByScope) processedAgentDayKeys.add(scopeKey(fecha));
+      }
+      if (Number(calculo.modulos) > 0 && fechasMovimiento.length !== Number(calculo.modulos)) {
+        fechasMovimiento = fechasMovimiento.slice(0, Number(calculo.modulos));
+      }
+      const cantidadesPorMovimiento = repartirCantidadPorMovimientos(
+        Number(calculo.cantidad),
+        fechasMovimiento.length
+      );
+
+      const fechaMinAplicable = fechasAplicablesEfectivas.length
+        ? String(fechasAplicablesEfectivas[0]).slice(0, 10)
+        : fecha_min;
+      const fechaMaxAplicable = fechasAplicablesEfectivas.length
+        ? String(fechasAplicablesEfectivas[fechasAplicablesEfectivas.length - 1]).slice(0, 10)
+        : fecha_max;
+      const actividadContexto = dedupeByScope ? null : Number(actividad_id);
+      const diasContexto = dedupeByScope
+        ? Number(fechasAplicablesEfectivas.length)
+        : Number(dias_trabajados);
+
+      // 3d. Metadata base para auditoría.
+      const metadataBase = {
+        origen: 'borrador',
+        automatico: true,
+        calculado_por_regla: true,
+        motor: 'reglas-motor/v2',
+        contexto: {
+          borrador_id: Number(borradorId),
+          ars_unidad_id: arsId,
+          agente_id: Number(agente_id),
+          empleo_id: empleo_id || null,
+          actividad_id: actividadContexto,
+          fecha_min: fechaMinAplicable,
+          fecha_max: fechaMaxAplicable,
+          dias_trabajados: diasContexto,
           anio,
           mes,
-          fechaMovimiento,
-          regla.tipo_movimiento,
+        },
+        regla: {
+          id: Number(regla.id),
+          tipo_movimiento: regla.tipo_movimiento,
+          valor: Number(regla.valor),
+          condicion_dias: Number(regla.condicion_dias),
+          condicion_tipo: regla.condicion_tipo,
+          aplica_cruce_festivo: Boolean(regla.aplica_cruce_festivo),
+          prioridad: Number(regla.prioridad),
+        },
+        calculo: {
+          ...calculo,
           signo,
-          cantidadMovimiento,
-          saldoAntesDia,
-          saldoDespuesDia,
-          sourceKey,
-          JSON.stringify(metadata),
-          userId || null,
-        ]
+        },
+      };
+
+      // 3e. Persistir un movimiento por cada día de devengo/disfrute.
+      for (let i = 0; i < fechasMovimiento.length; i++) {
+        const fechaMovimiento = fechasMovimiento[i];
+        const cantidadMovimiento = Number(cantidadesPorMovimiento[i] || 0);
+        if (!cantidadMovimiento || cantidadMovimiento <= 0) continue;
+
+        const { rows: saldoRowsDia } = await client.query(
+          `SELECT COALESCE(SUM(signo * cantidad_dias), 0)::numeric(12,2) AS saldo
+             FROM asignaciones_ledger_movimientos
+            WHERE ars_unidad_id::text = $1::text
+              AND agente_id = $2
+              AND COALESCE(empleo_id::text, '__NULL__') = COALESCE($3::text, '__NULL__')
+              AND ${BOLSA_SQL} = $5
+              AND fecha < $4::date`,
+          [arsId, agente_id, empleo_id || null, fechaMovimiento, bolsa]
+        );
+        const saldoAntesDia = Number(saldoRowsDia[0]?.saldo || 0);
+        const saldoDespuesDia = Number(
+          (saldoAntesDia + signo * cantidadMovimiento).toFixed(2)
+        );
+
+        const metadata = {
+          ...metadataBase,
+          calculo: {
+            ...metadataBase.calculo,
+            impacto: Number((signo * cantidadMovimiento).toFixed(2)),
+            saldo_antes: saldoAntesDia,
+            saldo_despues: saldoDespuesDia,
+            cantidad_movimiento: cantidadMovimiento,
+            indice_movimiento: i + 1,
+            total_movimientos: fechasMovimiento.length,
+          },
+          fecha_movimiento: fechaMovimiento,
+        };
+
+        await client.query(
+          `INSERT INTO asignaciones_ledger_movimientos
+              (ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
+               borrador_id, anio, mes, fecha, origen, tipo_movimiento,
+               signo, cantidad_dias, saldo_antes, saldo_despues,
+               source_kind, metadata, usuario_id, bolsa)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::date,'borrador',$10,$11,$12,$13,$14,
+             'borrador',$15::jsonb,$16,$17)`,
+          [
+            arsId,
+            agente_id,
+            empleo_id || null,
+            actividad_id,
+            regla.id,
+            borradorId,
+            anio,
+            mes,
+            fechaMovimiento,
+            regla.tipo_movimiento,
+            signo,
+            cantidadMovimiento,
+            saldoAntesDia,
+            saldoDespuesDia,
+            JSON.stringify(metadata),
+            userId || null,
+            bolsa,
+          ]
+        );
+
+        insertados++;
+      }
+
+      saldosAActualizar.add(
+        JSON.stringify({ agente_id, empleo_id: empleo_id || null, anio, mes })
       );
-
-      insertados++;
     }
-
-    saldosAActualizar.add(
-      JSON.stringify({ agente_id, empleo_id: empleo_id || null, anio, mes })
-    );
   }
 
   // 3. Recalcular saldos_mensuales para todos los afectados.

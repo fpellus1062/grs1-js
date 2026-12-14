@@ -276,7 +276,7 @@
         if (fechaRef) {
           return api(
             '/api/planificacion/planes?fecha_ref=' +
-              encodeURIComponent(fechaRef)
+            encodeURIComponent(fechaRef)
           );
         }
         return api('/api/planificacion/planes');
@@ -427,7 +427,7 @@
       var dtFin = DateTime.fromISO(String(plan.fecha_fin).slice(0, 10));
       mesesPlan = inferPlanMonthsFromDates(dtInicio, dtFin);
     }
-  // Legacy: Ahora el plan infiere por fechas. No meses Plan.
+    // Legacy: Ahora el plan infiere por fechas. No meses Plan.
     if (!mesesPlan || mesesPlan < 1) mesesPlan = 1;
     return fi + ' → ' + ff + ' (' + mesesPlan + ' mes' + (mesesPlan === 1 ? '' : 'es') + ')';
   }
@@ -524,7 +524,7 @@
         left.removeAttribute('style');
       }
     }
-    
+
     if (btn) {
       btn.title = state.leftPanelCollapsed ? 'Mostrar filtros' : 'Ocultar filtros';
       btn.setAttribute('aria-label', btn.title);
@@ -554,7 +554,7 @@
         var btn = target.closest('#planifBtnToggleLeft');
         if (!btn) return;
         event.preventDefault();
-        applyLeftPanelCollapsed(!state.leftPanelCollapsed, /** @type {HTMLElement} */ (btn));
+        applyLeftPanelCollapsed(!state.leftPanelCollapsed, /** @type {HTMLElement} */(btn));
       });
       app._planifToggleLeftDelegated = true;
     }
@@ -1288,7 +1288,9 @@
       '<span class="planif-ctx-dot" style="background:#e8f5e9;border:1px solid #81c784"></span>' +
       '<span class="planif-act-filter-body">' +
       '<span class="planif-act-filter-head">' +
-      '<span class="planif-act-filter-title fst-italic">Con Actividad</span>' +
+      '<span class="planif-act-filter-title fst-italic">Con Actividad (' +
+      (leerDiasContinuos() > 0 ? leerDiasContinuos() + ' días seguidos' : 'algún día') +
+      ')</span>' +
       '</span>' +
       '</span>' +
       '</label>';
@@ -1299,7 +1301,7 @@
       '<span class="planif-act-filter-body">' +
       '<span class="planif-act-filter-head">' +
       '<span class="planif-act-filter-title fst-italic">Sin Actividad (' +
-      (leerDiasContinuos() > 0 ? leerDiasContinuos() + ' días seguidos' : 'algún día') +
+      (leerDiasContinuos() > 0 ? leerDiasContinuos() + ' días seguidos.' : 'algún día') +
       ')</span>' +
       '</span>' +
       '</span>' +
@@ -1342,8 +1344,8 @@
           '</span>' +
           (desc
             ? '<span class="planif-act-filter-desc">' +
-              app.escapeHtml(desc) +
-              '</span>'
+            app.escapeHtml(desc) +
+            '</span>'
             : '') +
           '</span>' +
           '</label>'
@@ -1368,7 +1370,7 @@
       var nivel =
         String(
           a.nivel_grupo_nombre ||
-            'Sin nivel'
+          'Sin nivel'
         ).trim() || 'Sin nivel';
       var tipo = nivel;
       var ordenRaw = Number(a.nivel_grupo_orden);
@@ -1607,7 +1609,7 @@
         var blob = await response.blob();
         var contentDisposition = response.headers.get('Content-Disposition') || '';
         var filename = 'Agentes_Planificacion.xlsx';
-        
+
         var match = contentDisposition.match(/filename="?([^";]+)"?/i);
         if (match && match[1]) {
           filename = match[1];
@@ -1660,7 +1662,7 @@
       var agId = String(item.agente_id);
       var fecha = String(item.fecha).slice(0, 10);
       var rowIdx = rows.findIndex(function (r) { return String(r.getData().agente_id) === agId; });
-      var colIdx = cols.findIndex(function (c) { 
+      var colIdx = cols.findIndex(function (c) {
         var f = c.getField();
         return f === 'd_' + fecha;
       });
@@ -1910,8 +1912,8 @@
       try {
         var result = await persistPlanifPaste(targets);
         parchearCeldasEnGrid(
-          targets.map(function (t) { 
-            return { agente_id: t.agente_id, fecha: t.fecha, actividad_id: t.nextValue }; 
+          targets.map(function (t) {
+            return { agente_id: t.agente_id, fecha: t.fecha, actividad_id: t.nextValue };
           })
         );
         renderPlanifKpiDonuts();
@@ -1964,11 +1966,11 @@
       listWrap.innerHTML = '';
       var filtradas = filtro
         ? activas.filter(function (a) {
-            var codigo = (a.actividad || a.codigo || '').toLowerCase();
-            var nombre = (a.nombre || '').toLowerCase();
-            var desc = (a.descripcion || '').toLowerCase();
-            return codigo.includes(filtro) || nombre.includes(filtro) || desc.includes(filtro);
-          })
+          var codigo = (a.actividad || a.codigo || '').toLowerCase();
+          var nombre = (a.nombre || '').toLowerCase();
+          var desc = (a.descripcion || '').toLowerCase();
+          return codigo.includes(filtro) || nombre.includes(filtro) || desc.includes(filtro);
+        })
         : activas;
 
       if (!filtradas.length) {
@@ -1993,10 +1995,10 @@
         item.innerHTML =
           '<span class="planif-ctx-dot" style="background:' + color + ';margin-top:3px"></span>' +
           '<div class="planif-ctx-body">' +
-            '<div class="planif-ctx-title">' +
-              app.escapeHtml(label) +
-            '</div>' +
-            (desc ? '<div class="planif-ctx-desc">' + app.escapeHtml(desc) + '</div>' : '') +
+          '<div class="planif-ctx-title">' +
+          app.escapeHtml(label) +
+          '</div>' +
+          (desc ? '<div class="planif-ctx-desc">' + app.escapeHtml(desc) + '</div>' : '') +
           '</div>';
         item.addEventListener('click', function () {
           closePlanifContextMenu();
@@ -2099,15 +2101,15 @@
       </div>
     `;
     document.body.insertAdjacentHTML('beforeend', modalHtml);
-    
-    var modal = new bootstrap.Modal(document.getElementById(modalId), { 
-      backdrop: 'static', 
-      keyboard: false 
+
+    var modal = new bootstrap.Modal(document.getElementById(modalId), {
+      backdrop: 'static',
+      keyboard: false
     });
-    
+
     // ─ Actualizar texto de confirmación ─
     document.getElementById('bulkCellCount').textContent = items.length + ' celda(s)';
-    
+
     // ─ Botón Continuar ─
     var bulkConfirmBtn = /** @type {HTMLButtonElement} */ (document.getElementById('bulkConfirmBtn'));
     var bulkCancelBtn = /** @type {HTMLButtonElement} */ (document.getElementById('bulkCancelBtn'));
@@ -2141,12 +2143,12 @@
       // ─ Procesar en chunks ─
       for (var c = 0; c < items.length; c += chunkSize) {
         var chunk = items.slice(c, Math.min(c + chunkSize, items.length));
-        
+
         var data = await getPlanifApiClient().bulkAsignaciones(
           state.activeVersionId,
           chunk
         );
-        
+
         totalProcessed += chunk.length;
         totalAffected += data.afectados || 0;
 
@@ -2240,24 +2242,24 @@
   var _planifTabulator = null;
   var gridBuilders = app.createPlanificacionGridBuilders
     ? app.createPlanificacionGridBuilders({
-        safeBadgeColor: safeBadgeColor,
-        agenteNombreCompleto: agenteNombreCompleto,
-        actividadColor: actividadColor,
-        actividadNombre: actividadNombre,
-        actividadTooltip: actividadTooltip,
-        escapeHtml: app.escapeHtml,
-        buildContextMenu: buildContextMenu,
-        getFestivosSet: function () {
-          return state.festivosSet;
-        },
-        getCuadrantesPorFecha: function () {
-          return state.cuadrantesPorFecha || new Map();
-        },
-        getGridFilterAgentes: function () {
-          return state.gridFilterAgentes;
-        },
-        meses: MESES,
-      })
+      safeBadgeColor: safeBadgeColor,
+      agenteNombreCompleto: agenteNombreCompleto,
+      actividadColor: actividadColor,
+      actividadNombre: actividadNombre,
+      actividadTooltip: actividadTooltip,
+      escapeHtml: app.escapeHtml,
+      buildContextMenu: buildContextMenu,
+      getFestivosSet: function () {
+        return state.festivosSet;
+      },
+      getCuadrantesPorFecha: function () {
+        return state.cuadrantesPorFecha || new Map();
+      },
+      getGridFilterAgentes: function () {
+        return state.gridFilterAgentes;
+      },
+      meses: MESES,
+    })
     : null;
 
   function renderGrid() {
@@ -2447,10 +2449,10 @@
 
           return (
             '<div>' +
-              '<div>' + app.escapeHtml(cell.getValue() || '') + '</div>' +
-              (badges.length
-                ? '<div style="display:flex; flex-wrap:wrap; gap:2px;">' + badges.join('') + '</div>'
-                : '') +
+            '<div>' + app.escapeHtml(cell.getValue() || '') + '</div>' +
+            (badges.length
+              ? '<div style="display:flex; flex-wrap:wrap; gap:2px;">' + badges.join('') + '</div>'
+              : '') +
             '</div>'
           );
         },
@@ -2478,7 +2480,7 @@
           );
         },
       },
-    // @ts-ignore
+      // @ts-ignore
     ].concat(groupColumns);
     // Esto NO es un error de indentación, es la concatenación de columnas maestras + grupos de meses.
     // NO QUITAR EL CONCAT. Si separamos el array de columnas maestras y el de grupos, Tabulator no los interpreta como parte de la misma definición de columnas y no los renderiza correctamente.
@@ -2488,12 +2490,12 @@
       data: tableData,
       layout: 'fitData',
       height: '100%',
-      initialSort:[
-        {column:"escalafon", dir:"asc"} //Ordenacion de carga del Grid, para que respete el orden del filtro de agentes (que a su vez respeta el orden de la lista de agentes cargada desde el backend)
+      initialSort: [
+        { column: "escalafon", dir: "asc" } //Ordenacion de carga del Grid, para que respete el orden del filtro de agentes (que a su vez respeta el orden de la lista de agentes cargada desde el backend)
       ],
       renderHorizontal: PLANIF_TABULATOR_RENDER_HORIZONTAL,
       columnDefaults: { resizable: true, headerHozAlign: 'center' },
-      selectableRange: function(cell) {
+      selectableRange: function (cell) {
         // Solo permitir selección en columnas de fechas (índice >= 5)
         // Las primeras 5 columnas (0-4) son: checkbox, escalafon, tip, agente, peloton
         var colIdx = cell.getColumn().getIndex();
@@ -2638,10 +2640,10 @@
       bootstrap.Modal.getInstance(getEl('planifModalNuevo')).hide();
       showAlert(
         'Plan creado: ' +
-          dtInicio.toFormat('dd/MM/yyyy') +
-          ' → ' +
-          dtFin.toFormat('dd/MM/yyyy') +
-          '.',
+        dtInicio.toFormat('dd/MM/yyyy') +
+        ' → ' +
+        dtFin.toFormat('dd/MM/yyyy') +
+        '.',
         'success'
       );
       var createdPlan = data && data.plan ? normalizePlanRange(data.plan) : null;
@@ -2773,7 +2775,7 @@
 
   function actualizarTextoFechasContinuas() {
     var label = getEl('planifFechasContinuasLabel');
-    if (label) label.textContent = 'Fechas continuas';
+    if (label) label.textContent = 'Fechas continuas (Días seguidos)';
   }
 
   function filtrarPorActividadesSeleccionadas() {
@@ -2814,7 +2816,7 @@
       var inInicio = getEl('planifFechaInicio');
       var inFin = getEl('planifFechaFin');
       if ((inInicio.min && fechaInicio < inInicio.min) ||
-          (inFin.max && fechaFin > inFin.max)) {
+        (inFin.max && fechaFin > inFin.max)) {
         showAlert('El rango de fechas debe estar dentro de la vista del plan.', 'warning');
         return;
       }
@@ -2850,7 +2852,7 @@
           return hayRacha(function (ids) { return ids.has(String(id)); });
         });
         if ((filterAny && conActividad) || (filterEmpty && sinActividad) ||
-            mismaActividad || (!actividadIds.length && !filterAny && !filterEmpty && conActividad)) {
+          mismaActividad || (!actividadIds.length && !filterAny && !filterEmpty && conActividad)) {
           idsSet.add(agenteId);
         }
       });
@@ -3235,32 +3237,32 @@
         if (partial.borrador_cuadrante && partial.borrador_cuadrante.created) {
           appendTraspasoLogLine(
             'Borrador de cuadrante autocreado: #' +
-              partial.borrador_cuadrante.id +
-              ' (' +
-              (partial.borrador_cuadrante.nombre || 'Borrador') +
-              ' v' +
-              (partial.borrador_cuadrante.version || 1) +
-              ')',
+            partial.borrador_cuadrante.id +
+            ' (' +
+            (partial.borrador_cuadrante.nombre || 'Borrador') +
+            ' v' +
+            (partial.borrador_cuadrante.version || 1) +
+            ')',
             'warning'
           );
         }
 
         appendTraspasoLogLine(
           'Chunk ' +
-            chunkNum +
-            ': +' +
-            (Number(partial.copiadas || 0)) +
-            ' copiadas, +' +
-            (Number(partial.reemplazadas || 0)) +
-            ' reemplazos, +' +
-            (Number(partial.omitidas_existentes || 0)) +
-            ' existentes omitidas, +' +
-            (Number(partial.errores || 0)) +
-            ' errores. Progreso ' +
-            processed +
-            '/' +
-            total +
-            '.',
+          chunkNum +
+          ': +' +
+          (Number(partial.copiadas || 0)) +
+          ' copiadas, +' +
+          (Number(partial.reemplazadas || 0)) +
+          ' reemplazos, +' +
+          (Number(partial.omitidas_existentes || 0)) +
+          ' existentes omitidas, +' +
+          (Number(partial.errores || 0)) +
+          ' errores. Progreso ' +
+          processed +
+          '/' +
+          total +
+          '.',
           Number(partial.errores || 0) > 0 ? 'warning' : 'info'
         );
 
@@ -3309,8 +3311,8 @@
 
       setTraspasoResultado(
         (coincidencias ? 'Traspaso finalizado. ' : 'No hay filas coincidentes. ') + 'Copiadas: ' + copied + ', reemplazos: ' + replaced + ', existentes omitidas: ' + omitidasExistentes + ', errores: ' + errors +
-          (omitidas > 0 ? ', omitidas fuera de cuadrante: ' + omitidas : '') +
-          (cambiadas ? ', celdas cambiadas o inexistentes: ' + cambiadas : '') + '.',
+        (omitidas > 0 ? ', omitidas fuera de cuadrante: ' + omitidas : '') +
+        (cambiadas ? ', celdas cambiadas o inexistentes: ' + cambiadas : '') + '.',
         errors || cambiadas || !coincidencias ? 'warning' : 'success'
       );
 
@@ -3623,7 +3625,7 @@
     renderGrid();
     showAlert(
       sinActividad.length +
-        ' agente(s) sin cobertura completa en el rango seleccionado.',
+      ' agente(s) sin cobertura completa en el rango seleccionado.',
       sinActividad.length ? 'warning' : 'success'
     );
   }

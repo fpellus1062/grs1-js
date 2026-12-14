@@ -966,7 +966,6 @@
     let id = Number(cuadranteId) || null;
     if (!id) return;
 
-    let source = String(options.source || 'cuadrante_activado');
     let waitForModalHidden = options.waitForModalHidden !== false;
 
     await loadCuadrantes();
@@ -980,26 +979,6 @@
     }
 
     await applyCuadranteSelection(id, false);
-
-    if (typeof app.openAsignacionesValidarModal !== 'function') {
-      _.showAlert(
-        'Cuadrante activado. No se pudo abrir el onboarding de descansos especiales.',
-        'warning'
-      );
-      return;
-    }
-
-    let launchOnboarding = async function () {
-      await app.openAsignacionesValidarModal({
-        mode: 'onboarding',
-        source: source,
-        onSaved: async function () {
-          if (typeof loadCuadrantes === 'function') {
-            await loadCuadrantes();
-          }
-        },
-      });
-    };
 
     let shouldWaitHidden =
       waitForModalHidden &&
@@ -1025,8 +1004,6 @@
         setTimeout(finish, 500);
       });
     }
-
-    await launchOnboarding();
   }
 
   app.handleCuadranteActivado = handleCuadranteActivado;

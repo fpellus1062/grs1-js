@@ -40,7 +40,9 @@ function buildHistorialExportBase({ user, nombreBorrador, timestamp }) {
     'usuario'
   );
   const borradorPart = sanitizeFilePart(nombreBorrador || 'sin_borrador', 'sin_borrador');
-  return `Cambios_Servicio_${userNamePart}_${borradorPart}_${timestamp}`;
+  // Se elimina el nombre del usuario real, se usa un valor fijo '_'
+  //return `Cambios_Servicio_${userNamePart}_${borradorPart}_${timestamp}`;
+  return `Cambios_Servicio_${'_'}${borradorPart}_${timestamp}`;
 }
 
 // Creamos un CSV con TIPs unicos y telefono opcional para no perder filas cuando
@@ -169,7 +171,7 @@ exports.getCuadrante = async (req, res, next) => {
       ? Number(req.query.requisitos_cuadrante_id)
       : null;
     if (requisitosCuadranteId != null &&
-        (!Number.isInteger(requisitosCuadranteId) || requisitosCuadranteId <= 0)) {
+      (!Number.isInteger(requisitosCuadranteId) || requisitosCuadranteId <= 0)) {
       return next(new ApiError(400, 'requisitos_cuadrante_id debe ser un identificador válido'));
     }
     const data = await service.getCuadrante(
@@ -199,15 +201,29 @@ exports.getPernoctasDashboard = async (req, res, next) => {
     const source = String(req.query.source || '');
     const borradorId = req.query.borrador_id ? Number(req.query.borrador_id) : null;
     if (!Number.isInteger(anio) || anio < 1 || anio > 9999 ||
-        !Number.isInteger(mes) || mes < 1 || mes > 12 ||
-        !['borrador', 'definitivo'].includes(source) ||
-        (borradorId !== null && (!Number.isInteger(borradorId) || borradorId <= 0))) {
+      !Number.isInteger(mes) || mes < 1 || mes > 12 ||
+      !['borrador', 'definitivo'].includes(source) ||
+      (borradorId !== null && (!Number.isInteger(borradorId) || borradorId <= 0))) {
       return next(new ApiError(400, 'Filtros de pernoctas no válidos'));
     }
     const result = await service.getPernoctasDashboard(anio, mes, borradorId, source, req.user, req.arsId);
     res.json({ ok: true, ...result });
   } catch (error) {
     next(error instanceof ApiError ? error : new ApiError(500, error.message || 'Error al cargar pernoctas'));
+  }
+};
+
+exports.getCargaAnualDashboard = async (req, res, next) => {
+  try {
+    const anio = Number(req.query.anio);
+    if (!Number.isInteger(anio) || anio < 1 || anio > 9999) {
+      return next(new ApiError(400, 'Año no válido'));
+    }
+    const carga = await require('../services/dashboard-carga-anual.service')
+      .getCargaAnual(req.arsId, anio);
+    res.json({ ok: true, ...carga });
+  } catch (error) {
+    next(error instanceof ApiError ? error : new ApiError(500, error.message || 'Error al cargar la distribución anual'));
   }
 };
 
@@ -312,19 +328,50 @@ exports.upsert = async (req, res, next) => {
 };
 
 exports.importarCsv = async (req, res, next) => {
+  const streaming = String(req.get('Accept') || '').includes('application/x-ndjson');
   try {
     if (!req.file || !/\.csv$/i.test(req.file.originalname)) {
       throw new ApiError(400, 'Seleccione un fichero CSV');
     }
+    if (streaming) {
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders();
+    }
+    const enviar = (data) => {
+      if (res.destroyed || res.writableEnded) return;
+      res.write(JSON.stringify(data) + '\n');
+      if (typeof res.flush === 'function') res.flush();
+    };
     const result = await service.importarCsv(
       req.file.buffer,
       req.body.cuadrante_id,
       req.body.borrador_id,
       req.user,
-      req.arsId
+      req.arsId,
+      streaming ? (progress) => enviar({ tipo: 'progreso', ...progress }) : undefined
     );
-    res.json({ ok: true, ...result });
+    if (streaming) {
+      enviar({ tipo: 'resultado', ok: true, ...result });
+      res.end();
+    } else {
+      res.json({ ok: true, ...result });
+    }
   } catch (error) {
+    if (streaming && res.headersSent) {
+      console.error('[asignaciones.importarCsv]', error);
+      if (!res.destroyed && !res.writableEnded) {
+        res.write(JSON.stringify({
+          tipo: 'error',
+          ok: false,
+          message: error.message || 'Error al importar el fichero',
+          details: error.details || null,
+        }) + '\n');
+        res.end();
+      }
+      return;
+    }
     next(error instanceof ApiError ? error : new ApiError(400, error.message));
   }
 };
@@ -493,6 +540,7 @@ exports.getDevengosPendientesResumen = async (req, res, next) => {
     const result = await service.getDevengosPendientesResumen(
       resolveArsUnidadId(req)
     );
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, ...result });
   } catch (error) {
     const status = error.statusCode || 400;
@@ -563,9 +611,11 @@ exports.exportarHistorialPdf = async (req, res, next) => {
       total: result.total || 0,
       turnos: meta.turnos || [],
       actividades: meta.actividades || [],
-      usuarioNombre: req.user
-        ? req.user.nombre || req.user.username || null
-        : null,
+      // No se incluye el nombre del usuario real, se usa un valor fijo '_'
+      //usuarioNombre: req.user
+      //  ? req.user.nombre || req.user.username || null
+      //  : null,
+      usuarioNombre: '_',
       ars_unidad_id: req.arsId,
       esCopiaComunciados: incluirComunicados,
       fileBaseName: null,
@@ -574,7 +624,7 @@ exports.exportarHistorialPdf = async (req, res, next) => {
     };
 
     const timestampPart = resolveRequestedTimestamp(req.query);
-    
+
     // 1. Generar CSV en memoria (sin escribir aún)
     const csvInfo = await buildHistorialTipsCsv({
       user: req.user,
@@ -653,16 +703,16 @@ exports.exportarHistorialExcel = async (req, res, next) => {
     const WEEKDAY_SHORT = ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'];
     const planningDays = req.query.fechas
       ? String(req.query.fechas)
-          .split(',')
-          .filter(Boolean)
-          .map((key) => {
-            const dt = new Date(`${key}T00:00:00`);
-            const weekday = WEEKDAY_SHORT[dt.getDay()] || '';
-            return {
-              key,
-              label: `${weekday} ${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`,
-            };
-          })
+        .split(',')
+        .filter(Boolean)
+        .map((key) => {
+          const dt = new Date(`${key}T00:00:00`);
+          const weekday = WEEKDAY_SHORT[dt.getDay()] || '';
+          return {
+            key,
+            label: `${weekday} ${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`,
+          };
+        })
       : [];
 
     const [result, meta] = await Promise.all([
@@ -686,17 +736,17 @@ exports.exportarHistorialExcel = async (req, res, next) => {
 exports.obtenerResumenActividades = async (req, res, next) => {
   try {
     const anio = Number(req.query.anio);
-    const mes  = Number(req.query.mes);
+    const mes = Number(req.query.mes);
     if (!anio || !mes) {
       return next(new ApiError(400, 'Parámetros anio y mes son obligatorios'));
     }
     const borradorId = req.query.borrador_id ? Number(req.query.borrador_id) : null;
-    const source     = req.query.source ? String(req.query.source).toLowerCase() : null;
+    const source = req.query.source ? String(req.query.source).toLowerCase() : null;
     const fechasFiltro = req.query.fechas
       ? String(req.query.fechas)
-          .split(',')
-          .map((f) => f.trim())
-          .filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f))
+        .split(',')
+        .map((f) => f.trim())
+        .filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f))
       : [];
     const fechasOrdenadas = Array.from(new Set(fechasFiltro)).sort();
 
@@ -835,17 +885,17 @@ exports.exportarInformeAgentesActividades = async (req, res, next) => {
 exports.exportarResumenActividades = async (req, res, next) => {
   try {
     const anio = Number(req.query.anio);
-    const mes  = Number(req.query.mes);
+    const mes = Number(req.query.mes);
     if (!anio || !mes) {
       return next(new ApiError(400, 'Parámetros anio y mes son obligatorios'));
     }
     const borradorId = req.query.borrador_id ? Number(req.query.borrador_id) : null;
-    const source     = req.query.source ? String(req.query.source).toLowerCase() : null;
+    const source = req.query.source ? String(req.query.source).toLowerCase() : null;
     const fechasFiltro = req.query.fechas
       ? String(req.query.fechas)
-          .split(',')
-          .map((f) => f.trim())
-          .filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f))
+        .split(',')
+        .map((f) => f.trim())
+        .filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f))
       : [];
     const fechasOrdenadas = Array.from(new Set(fechasFiltro)).sort();
 
@@ -923,9 +973,14 @@ exports.exportarCuadrante = async (req, res, next) => {
       return;
     }
 
+    if (formato === 'csv') {
+      await exportService.exportarCsvIntercambio(res, payload);
+      return;
+    }
+
     await exportService.exportarXlsx(res, payload);
   } catch (error) {
-    next(new ApiError(500, error.message || 'Error al exportar cuadrante'));
+    next(error instanceof ApiError ? error : new ApiError(500, error.message || 'Error al exportar cuadrante'));
   }
 };
 

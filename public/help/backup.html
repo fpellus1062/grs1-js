@@ -35,7 +35,12 @@
                 <ul class="small">
                     <li><strong>Desde:</strong> Fecha inicial del periodo.</li>
                     <li><strong>Hasta:</strong> Fecha final del periodo.</li>
-                    <li>El intervalo se aplica a las tablas de trabajo seleccionadas.</li>
+                    <li>El intervalo es inclusivo y se aplica a cada tabla de trabajo por su fecha de creación
+                        o modificación; basta con que una de ellas esté dentro del intervalo.</li>
+                    <li>Si no existen esas fechas, se utiliza la fecha del registro indicada en pantalla.
+                        Solo se compara el día, según la fecha local de Madrid; no se filtra por hora.</li>
+                    <li>Se incluyen los padres necesarios de los registros relacionados, aunque estén fuera
+                        del intervalo. Las tablas sin fecha propia utilizan la fecha indicada de su padre.</li>
                 </ul>
 
                 <h6 class="fw-bold text-primary">2. Definir la carpeta de destino</h6>
@@ -61,7 +66,7 @@
 
                 <p class="small">
                     Marca las tablas cuyos registros deseas incluir en la exportación.
-                    Estas tablas utilizan el intervalo de fechas indicado.
+                    Cada tabla y sus tablas relacionadas muestran el criterio utilizado para el intervalo.
                 </p>
 
                 <ul class="small">
@@ -151,7 +156,9 @@
 
                 <p class="small">
                     Puedes indicar las fechas de inicio y fin para limitar
-                    los registros que se van a importar en las tablas de trabajo.
+                    los registros que se van a importar en cada tabla de trabajo.
+                    Se incluyen también los padres necesarios. Las copias antiguas se
+                    filtran con los criterios actuales al indicar un intervalo.
                 </p>
 
                 <ul class="small">
@@ -308,6 +315,12 @@
                         <strong>Catálogos maestros:</strong>
                         Recuerda que no están sujetos al intervalo de fechas.
                         Siempre se exportan e importan completos cuando se seleccionan.
+                    </li>
+                    <li class="mb-2">
+                        <strong>Eliminar datos exportados:</strong>
+                        Se eliminan los identificadores incluidos en la copia, también los padres
+                        fuera del intervalo. La eliminación se bloquea si existen registros hijos
+                        relacionados que no están en la copia.
                     </li>
 
                     <li>

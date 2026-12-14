@@ -334,7 +334,7 @@ exports.buildHistorialPdf = async (
             nombreBorrador
               ? `Borrador: ${nombreBorrador}`
               : `Periodo: ${periodo}`,
-            usuarioNombre ? `  ·  Propietario: ${usuarioNombre}` : '',
+            // usuarioNombre ? `  ·  Propietario: ${usuarioNombre}` : '',
             `  ·  ARS: ${tenantLabel}`,
           ].join(''),
           alignment: 'center',
@@ -344,8 +344,8 @@ exports.buildHistorialPdf = async (
         },
         {
           text: fileBaseName
-              ? `Sello: ${csvFilePath}`
-              : '',
+            ? `Sello: ${csvFilePath}`
+            : '',
           alignment: 'center',
           fontSize: 5.5,
           color: '#64748b',
@@ -361,7 +361,8 @@ exports.buildHistorialPdf = async (
       ],
     }),
     footer: () => ({
-      text: `Generado el ${new Date().toLocaleString('es-ES')} · ${usuarioNombre ? 'Impreso por: ' + usuarioNombre + ' · ' : ''}${tenantLabel}`,
+      //text: `Generado el ${new Date().toLocaleString('es-ES')} · ${usuarioNombre ? 'Impreso por: ' + usuarioNombre + ' · ' : ''}${tenantLabel}`,
+      text: `Generado el ${new Date().toLocaleString('es-ES')} · ${tenantLabel}`,
       alignment: 'center',
       margin: [0, 6, 0, 0],
       fontSize: 6.5,
@@ -369,20 +370,20 @@ exports.buildHistorialPdf = async (
     }),
     content: (filteredLogs || []).length
       ? [
-          {
-            text: `${(filteredLogs || []).length} registro(s)`,
-            style: 'docMeta',
-            margin: [0, 0, 0, 10],
-          },
-          historialTable,
-        ]
+        {
+          text: `${(filteredLogs || []).length} registro(s)`,
+          style: 'docMeta',
+          margin: [0, 0, 0, 10],
+        },
+        historialTable,
+      ]
       : [
-          {
-            text: 'No hay cambios registrados para los filtros indicados.',
-            color: '#64748b',
-            margin: [0, 20, 0, 0],
-          },
-        ],
+        {
+          text: 'No hay cambios registrados para los filtros indicados.',
+          color: '#64748b',
+          margin: [0, 20, 0, 0],
+        },
+      ],
   };
 
   // @ts-ignore

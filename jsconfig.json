@@ -4,8 +4,10 @@
     "strict": false,
     "target": "ES2022",
     "lib": ["ES2022", "DOM"],
+    "types": ["node"],
+    "maxNodeModuleJsDepth": 0,
     "noEmit": true
   },
-  "include": ["public/js/**/*.js", "public/js/**/*.d.ts", "src/**/*.js"],
+  "include": ["public/js/**/*.js", "public/js/**/*.d.ts", "src/**/*.js", "scripts/**/*.js", "server.js"],
   "exclude": ["node_modules", "public/dist"]
 }

@@ -128,6 +128,27 @@
   </section>
 </div>
 
+<!-- ══ Modal Confirmar Movimiento de Grupo ═══════════════════════════════════ -->
+<div class="modal fade jer-modal" id="modalMoverGrupoJer" tabindex="-1" aria-labelledby="modalMoverGrupoJerTitle"
+  aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content modal-notion">
+      <div class="modal-header py-2">
+        <h5 class="modal-title" id="modalMoverGrupoJerTitle">Mover grupo</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-0">¿Mover <strong id="moverGrupoJerOrigen"></strong> para que dependa de
+          <strong id="moverGrupoJerDestino"></strong>?</p>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnConfirmMoverGrupoJer">Mover</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ══ Modal Nuevo / Editar Grupo ════════════════════════════════════════════ -->
 <div class="modal fade jer-modal" id="modalGrupoJer" tabindex="-1" aria-labelledby="modalGrupoJerLabel">
   <div class="modal-dialog modal-lg modal-dialog-centered">

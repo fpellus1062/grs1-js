@@ -106,48 +106,19 @@ test('el controlador rechaza filtros de pernoctas inválidos', async () => {
   assert.equal(error.statusCode, 400);
 });
 
-test('el gráfico cuenta celdas únicas y selecciona los agentes del mes en la tabla', async () => {
+test('el detalle compartido conserva pelotón, servicios y exportación', () => {
   const elements = {};
-  for (const id of [
-    'chartPernoctas', 'chartPernoctasPlaceholder', 'dashPernoctasInfo',
-    'dashActividadAgentsTitle', 'dashActividadAgentsInfo', 'dashActividadAgentsEmpty',
-    'dashActividadAgentsTable', 'dashActividadAgentsExportBtn',
-  ]) elements[id] = {
-    style: {}, dataset: {}, listeners: {},
-    addEventListener(event, callback) { this.listeners[event] = callback; },
-  };
-  let chart;
+  for (const id of ['dashActividadAgentsTitle', 'dashActividadAgentsInfo', 'dashActividadAgentsEmpty',
+    'dashActividadAgentsTable', 'dashActividadAgentsExportBtn']) {
+    elements[id] = {
+      style: {}, dataset: {}, listeners: {},
+      addEventListener(event, callback) { this.listeners[event] = callback; },
+    };
+  }
   let table;
-  const data = {
-    cuadrantes: [
-      { id: 1, mes: 1, nombre: 'Cuadrante enero', tiene_borrador: true, tiene_canonico: true, tiene_definitivo: true },
-      { id: 2, mes: 2, nombre: 'Cuadrante febrero', tiene_borrador: true, tiene_canonico: false, tiene_definitivo: false, borrador: { id: 8, nombre: 'Trabajo', version: 3 } },
-      { id: 3, mes: 3, nombre: 'Cuadrante marzo', tiene_borrador: false, tiene_canonico: false, tiene_definitivo: true },
-      { id: 4, mes: 1, nombre: 'Otro enero', tiene_borrador: true, tiene_canonico: true, tiene_definitivo: true },
-      { id: 5, mes: 4, nombre: 'Cuadrante abril', tiene_borrador: false, tiene_canonico: false, tiene_definitivo: false },
-      { id: 6, mes: 5, nombre: 'Cuadrante mayo', tiene_borrador: true, tiene_canonico: false, tiene_definitivo: false },
-    ],
-    asignaciones: [
-      { cuadrante_id: 1, mes: 1, id: 10, agente_id: 5, agente_tip: 'A', agente_nombre: 'Ana', peloton_nombre: 'PLANA', peloton_color: '#ffeeaa', fecha: '2025-12-31', actividad_id: 21 },
-      { cuadrante_id: 1, mes: 1, id: 10, agente_id: 5, agente_tip: 'A', agente_nombre: 'Ana', fecha: '2025-12-31', actividad_id: 22 },
-      { cuadrante_id: 1, mes: 1, id: 11, agente_id: 6, agente_tip: 'B', agente_nombre: 'Luis', fecha: '2026-01-01', actividad_id: null },
-      { cuadrante_id: 2, mes: 2, id: 12, agente_id: 5, agente_tip: 'A', agente_nombre: 'Ana', fecha: '2026-02-01', actividad_id: 21 },
-    ],
-  };
-  const app = {
-    globalState: { activeArsId: 'GRS1' },
-    escapeHtml: String,
-    getHeaders: () => ({}),
-    _dashPernoctasRequest: 1,
-  };
-  const filename = path.join(__dirname, '..', 'public', 'js', 'dashboard-layout.js');
-  const source = fs.readFileSync(filename, 'utf8').replace(
-    /\}\)\(\);\s*$/,
-    'app.testRefreshPernoctas = refreshDashboardPernoctas; app.testEmpleos = buildDashboardEmpleosMetaMap; app.testBuildDetails = buildDashboardAgentDetailRows; })();'
-  );
+  const app = { globalState: { activeArsId: 'GRS1' }, escapeHtml: String };
   const window = {
-    GRS1Dashboard: app,
-    addEventListener() {},
+    GRS1Dashboard: app, addEventListener() {},
     Tabulator: function (_element, options) {
       table = this;
       this.options = options;
@@ -156,84 +127,30 @@ test('el gráfico cuenta celdas únicas y selecciona los agentes del mes en la t
       this.download = (...args) => { this.downloadArgs = args; };
     },
   };
-  const utilsFile = path.join(__dirname, '..', 'public', 'js', 'dashboard-utils.js');
-  vm.runInNewContext(fs.readFileSync(utilsFile, 'utf8'), { window });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'dashboard-utils.js'), 'utf8'), { window });
+  const filename = path.join(__dirname, '..', 'public', 'js', 'dashboard-layout.js');
+  const source = fs.readFileSync(filename, 'utf8').replace(/\}\)\(\);\s*$/,
+    'app.testBuildDetails = buildDashboardAgentDetailRows; app.testRenderDetails = renderDashboardActividadDetalleSelection; })();');
   vm.runInNewContext(source, {
     window, URLSearchParams, console,
     document: { getElementById: (id) => elements[id] || null },
-    fetch: async () => ({ ok: true, json: async () => data }),
-    echarts: { init: () => {
-      chart = { setOption(option) { this.option = option; }, on(_name, handler) { this.click = handler; }, dispose() {} };
-      return chart;
-    } },
   }, { filename });
-  assert.equal(typeof app.refreshDashboardPelotonActividadMatrix, 'function');
-  const contexto = {
-    metaData: { actividades: [{ id_actividad: 21, actividad: 'AC', nombre: 'Actividad' }] },
-    empleosMetaById: app.testEmpleos({ empleos: [] }),
-  };
-  await app.testRefreshPernoctas('8', 2026, 2, contexto, 1);
-  assert.equal(chart.option.series[0].data[0], 2);
-  assert.equal(chart.option.series[2].data[1], 1);
-  assert.match(chart.option.tooltip.formatter([{ dataIndex: 1 }]), /Trabajo v3/);
-  assert.match(elements.dashPernoctasInfo.textContent, /Un borrador por cuadrante/);
-  assert.equal(chart.option.series[0].data[2], null);
-  assert.equal(chart.option.xAxis.data.length, 6);
-  assert.match(chart.option.xAxis.data[0], /Cuadrante enero/);
-  assert.match(chart.option.xAxis.data[3], /Otro enero/);
-  assert.equal(chart.option.series[1].data[2][1], 0);
-  assert.equal(chart.option.series[3].data[4][1], 0);
-  assert.equal(chart.option.series[3].label.formatter({ dataIndex: 4 }), 'Sin datos');
-  assert.equal(chart.option.series[3].label.formatter({ dataIndex: 5 }), '0');
-  assert.equal(chart.option.series[0].itemStyle.color, '#198754');
-  assert.equal(chart.option.series[2].itemStyle.color, '#0d6efd');
-  assert.equal(chart.option.legend.data[0], 'Definitivo');
-  assert.equal(chart.option.legend.data[1], 'Borrador');
-  const rendered = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 1200, height: 300 });
-  rendered.setOption(chart.option);
-  const svg = rendered.renderToSVGString();
-  assert.match(svg, /Borrador/);
-  assert.match(svg, /Sin datos/);
-  rendered.dispose();
-  chart.click({ componentType: 'series', dataIndex: 0 });
-  assert.equal(table.rows.length, 2);
-  assert.equal(table.rows[0].tip, 'A');
-  assert.equal(table.rows[0].peloton, 'PLANA');
-  assert.equal(table.rows[0].pelotonColor, '#ffeeaa');
-  assert.equal(table.rows[1].peloton, '-');
+  const rows = app.testBuildDetails([
+    { id: 44, agente_id: 10, agente_nombre: 'Sara', peloton_nombre: '2ª Compañía',
+      color_peloton: '#123456', fecha: '2026-01-01' },
+  ], new Map(), { includeAgentsWithoutServices: true });
+  app.testRenderDetails({ label: 'Selección', rows }, { periodoLabel: 'Enero 2026' });
+  assert.equal(table.rows[0].peloton, '2ª Compañía');
+  assert.equal(table.rows[0].pelotonColor, '#123456');
+  assert.equal(table.rows[0].diasLabel, '01/01');
+  assert.equal(table.rows[0].serviciosLabel, '');
   assert.deepEqual(Array.from(table.options.columns, (column) => column.field),
     ['tip', 'nombre', 'peloton', 'empleo', 'serviciosLabel', 'diasLabel']);
   elements.dashActividadAgentsExportBtn.listeners.click();
   assert.equal(table.downloadArgs[0], 'xlsx');
-  assert.equal(table.options.columns[2].title, 'Pelotón');
-  assert.equal(table.rows[0][table.options.columns[2].field], 'PLANA');
-  const pelotonColumn = table.options.columns[2];
-  const badge = (data) => pelotonColumn.formatter({
-    getValue: () => data.peloton,
-    getRow: () => ({ getData: () => data }),
-  });
-  assert.match(badge(table.rows[0]), /class="badge".*background:#ffeeaa.*color:#212529/);
-  assert.match(badge({ peloton: 'Sin color', pelotonColor: '' }), /background:#888888/);
-  assert.equal(badge(table.rows[1]), '-');
-  assert.equal(table.rows[0].diasLabel, '31/12');
-  assert.equal(table.rows[1].serviciosLabel, '');
-  const serviceRows = app.testBuildDetails(
-    [{ id: 44, agente_id: 10, agente_nombre: 'Sara', peloton_nombre: '2ª Compañía', color_peloton: '#123456', fecha: '2026-01-01' }],
-    new Map(),
-    { includeAgentsWithoutServices: true }
-  );
-  assert.equal(serviceRows[0].peloton, '2ª Compañía');
-  assert.equal(serviceRows[0].pelotonColor, '#123456');
-  assert.match(badge(serviceRows[0]), /background:#123456.*color:#ffffff/);
-  chart.click({ componentType: 'xAxis', value: 'Marzo' });
-  assert.equal(table.rows.length, 0);
-  assert.match(elements.dashActividadAgentsInfo.textContent, /Sin borradores activos/);
-  app._dashPernoctasRequest = 2;
-  chart.click({ componentType: 'series', dataIndex: 0 });
-  assert.equal(table.rows.length, 0);
 });
 
-test('no disponibles apila servicios de distintos grupos y mantiene el detalle seleccionado', async () => {
+test('no disponibles agrupa por grupo e hijos, cuenta agentes únicos y mantiene la selección', async () => {
   const elements = {};
   for (const id of [
     'chartGrupoNivel3Stack', 'chartGrupoNivel3StackPlaceholder', 'chartGrupoNivel3StackLoading',
@@ -289,13 +206,17 @@ test('no disponibles apila servicios de distintos grupos y mantiene el detalle s
       { asignacion_id: 2, actividad_id: 13 },
       { asignacion_id: 3, actividad_id: 12 },
       { asignacion_id: 1, actividad_id: 14 },
+      { asignacion_id: 1, actividad_id: 15 },
+      { asignacion_id: 1, actividad_id: 16 },
     ],
     servicioKeyField: 'asignacion_id',
     metaData: { actividades: [
-      { id_actividad: 11, nombre: 'Baja', nivel_grupo_orden: 3, grupo_nombre: 'Salud', color: '#ff0000' },
-      { id_actividad: 12, nombre: 'Permiso', nivel_grupo_orden: 3, grupo_nombre: 'Ausencias', color: '#0000ff' },
-      { id_actividad: 13, nombre: 'Baja', nivel_grupo_orden: 3, grupo_nombre: 'Ausencias', color: '#00ff00' },
+      { id_actividad: 11, nombre: 'Baja', nivel_grupo_orden: 3, grupo_id: 1, grupo_nombre: 'Salud', grupo_color: '#ff0000' },
+      { id_actividad: 12, nombre: 'Permiso', nivel_grupo_orden: 3, grupo_id: 2, grupo_nombre: 'Ausencias', grupo_color: '#0000ff' },
+      { id_actividad: 13, nombre: 'Baja', nivel_grupo_orden: 3, grupo_id: 2, grupo_nombre: 'Ausencias', grupo_color: '#0000ff' },
       { id_actividad: 14, nombre: 'Disponible', nivel_grupo_orden: 2, grupo_nombre: 'Otros' },
+      { id_actividad: 15, nombre: 'Otra baja', nivel_grupo_orden: 3, grupo_id: 1, grupo_nombre: 'Salud', grupo_color: '#ff0000' },
+      { id_actividad: 16, nombre: 'Hijo actividad', nivel_grupo_orden: 4, grupo_nivel3_id: 1, grupo_id: 3, grupo_nombre: 'Hijo', grupo_color: '#00ff00' },
     ] },
     empleosMetaById: app.testEmpleos({ empleos: [] }),
   });
@@ -304,33 +225,33 @@ test('no disponibles apila servicios de distintos grupos y mantiene el detalle s
   const series = chart.option.series;
   assert.equal(series.length, 3);
   assert.ok(series.every((item) => item.type === 'bar' && item.stack === 'no-disponibles'));
-  const salud = series.find((item) => item.name === 'Salud · Baja');
-  const permiso = series.find((item) => item.name === 'Ausencias · Permiso');
-  const ausencia = series.find((item) => item.name === 'Ausencias · Baja');
+  const salud = series.find((item) => item.name === 'Salud');
+  const ausencia = series.find((item) => item.name === 'Ausencias');
+  const hijo = series.find((item) => item.name === 'Hijo');
   assert.deepEqual(Array.from(salud.data, (item) => item.value), [2, 0]);
-  assert.deepEqual(Array.from(permiso.data, (item) => item.value), [1, 1]);
-  assert.deepEqual(Array.from(ausencia.data, (item) => item.value), [1, 0]);
+  assert.deepEqual(Array.from(ausencia.data, (item) => item.value), [2, 1]);
+  assert.deepEqual(Array.from(hijo.data, (item) => item.value), [1, 0]);
   assert.equal(salud.itemStyle.color, '#ff0000');
-  assert.equal(permiso.itemStyle.color, '#0000ff');
-  assert.equal(ausencia.itemStyle.color, '#00ff00');
+  assert.equal(ausencia.itemStyle.color, '#0000ff');
+  assert.equal(hijo.itemStyle.color, '#00ff00');
   const tooltip = chart.option.tooltip.formatter([
-    { dataIndex: 0, value: 1, seriesName: permiso.name, data: permiso.data[0], marker: '' },
+    { dataIndex: 0, value: 2, seriesName: ausencia.name, data: ausencia.data[0], marker: '' },
   ]);
-  assert.match(tooltip, /Ausencias · Permiso: <b>1<\/b>/);
+  assert.match(tooltip, /Ausencias: <b>2<\/b>/);
 
   const rendered = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 1200, height: 300 });
   rendered.setOption(chart.option);
-  assert.match(rendered.renderToSVGString(), /Ausencias · Permiso/);
+  assert.match(rendered.renderToSVGString(), /Ausencias/);
   rendered.dispose();
 
-  chart.click({ seriesIndex: series.indexOf(permiso), dataIndex: 0, data: permiso.data[0] });
-  assert.equal(table.rows.length, 1);
+  chart.click({ seriesIndex: series.indexOf(ausencia), dataIndex: 0, data: ausencia.data[0] });
+  assert.equal(table.rows.length, 2);
   assert.equal(table.rows[0].nombre, 'Ana');
-  assert.match(elements.dashActividadAgentsInfo.textContent, /Ausencias · Permiso/);
+  assert.match(elements.dashActividadAgentsInfo.textContent, /Ausencias/);
   await app.refreshDashboardGrupoNivel3Stack(null, 2026, 2);
-  const selected = chart.option.series.find((item) => item.name === 'Ausencias · Permiso');
+  const selected = chart.option.series.find((item) => item.name === 'Ausencias');
   assert.equal(selected.data[0].itemStyle.borderWidth, 2);
-  assert.equal(table.rows.length, 1);
+  assert.equal(table.rows.length, 2);
   assert.equal(table.rows[0].nombre, 'Ana');
 });
 
@@ -419,7 +340,7 @@ test('la matriz conserva el marco solo en la última celda seleccionada', async 
   await app.refreshDashboardGrupoNivel3Stack(null, 2026, 2);
   const otherChart = chart;
   const otherSeries = otherChart.getOption().series;
-  const index = otherSeries.findIndex((series) => series.name === 'Grupo · Servicio');
+  const index = otherSeries.findIndex((series) => series.name === 'Grupo');
   otherChart.click({ seriesIndex: index, dataIndex: 1, data: otherSeries[index].data[1] });
   assert.equal(matrix.getOption().series[0].data.filter((item) => item.itemStyle).length, 0);
   assert.equal(app._dashActividadDetalleSeleccion.type, 'grupo-nivel3');

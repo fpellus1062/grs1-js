@@ -68,7 +68,7 @@
       'planCuadDeleteConfirmBtn',
     ]);
 
-    document.querySelectorAll('#planCuadGrid [data-action="edit"], #planCuadGrid [data-action="delete"], #planCuadGrid [data-action="state"]').forEach(function (btn) {
+    document.querySelectorAll('#planCuadGrid [data-action="edit"], #planCuadGrid [data-action="delete"], #planCuadGrid [data-action="state"], #planCuadGrid [data-action="rules"]').forEach(function (btn) {
       // @ts-ignore
       btn.disabled = true;
       btn.classList.add('disabled');
@@ -245,6 +245,10 @@
               '<button class="btn btn-outline-danger btn-sm" data-action="delete" data-id="' +
               c.id +
               '"><i class="bi bi-trash me-1"></i>Eliminar</button>' +
+              (c.estado !== 'archivado'
+                ? '<button class="btn btn-outline-warning btn-sm" data-action="rules" data-id="' +
+                  c.id + '"><i class="bi bi-journal-check me-1"></i>Reglas</button>'
+                : '') +
               '<button class="btn btn-outline-secondary btn-sm" data-action="state" data-id="' +
               c.id +
               '" data-next-state="' +
@@ -550,6 +554,7 @@
   async function saveForm() {
     if (guardReadOnlyAction()) return;
     let alertEl = getEl('planCuadFormAlert');
+    let creado = null;
     // @ts-ignore
     let nombre = ((getEl('planCuadNombre') || {}).value || '').trim() || null;
     let descripcion =
@@ -627,7 +632,7 @@
           );
         }
 
-        await fetchJson('/api/cuadrantes', {
+        let response = await fetchJson('/api/cuadrantes', {
           method: 'POST',
           headers: headers(true),
           body: JSON.stringify({
@@ -640,6 +645,7 @@
             descripcion: descripcion,
           }),
         });
+        creado = response.data;
 
         state.year = anioRef;
       }
@@ -647,7 +653,24 @@
       // Despues de grabar, volver siempre el filtro mensual a "Todos".
       state.monthFilter = 0;
 
-      bootstrap.Modal.getOrCreateInstance(getEl('planCuadFormModal')).hide();
+      let formModal = getEl('planCuadFormModal');
+      if (creado) {
+        formModal.addEventListener('hidden.bs.modal', function () {
+          if (typeof app.openAsignacionesValidarModal !== 'function') {
+            showAlert('No se pudo abrir la selección de reglas del cuadrante.', 'warning');
+            return;
+          }
+          app.openAsignacionesValidarModal({
+            mode: 'onboarding',
+            cuadranteId: creado.id,
+            anio: creado.anio_referencia,
+            mes: creado.mes_referencia,
+          }).catch(function (error) {
+            showAlert(error.message || 'No se pudo abrir la selección de reglas.', 'danger');
+          });
+        }, { once: true });
+      }
+      bootstrap.Modal.getOrCreateInstance(formModal).hide();
       showAlert(
         state.editingId ? 'Cuadrante actualizado' : 'Cuadrante creado',
         'success'
@@ -719,18 +742,6 @@
     }
   }
 
-  async function openOnboardingFallback() {
-    if (typeof app.openAsignacionesValidarModal === 'function') {
-      await app.openAsignacionesValidarModal({
-        mode: 'onboarding',
-        source: 'cuadrante_activado_dashboard',
-        onSaved: async function () {
-          await loadCuadrantes();
-        },
-      });
-    }
-  }
-
   async function changeState(id, nextState) {
     if (guardReadOnlyAction()) return;
     try {
@@ -740,6 +751,8 @@
         body: JSON.stringify({ estado: nextState }),
       });
 
+      await loadCuadrantes();
+
       if (
         String(nextState || '').toLowerCase() === 'activo' &&
         typeof app.handleCuadranteActivado === 'function'
@@ -748,27 +761,16 @@
           waitForModalHidden: false,
           source: 'cuadrante_activado_dashboard',
         });
-        let onboardingModal = document.getElementById('asigValidarModal');
-        let onboardingVisible = !!(
-          onboardingModal &&
-          onboardingModal.classList &&
-          onboardingModal.classList.contains('show')
-        );
-        if (!onboardingVisible) {
-          await openOnboardingFallback();
-        }
         showAlert('Cuadrante activado', 'success');
         return;
       }
 
       if (String(nextState || '').toLowerCase() === 'activo') {
-        await openOnboardingFallback();
         showAlert('Cuadrante activado', 'success');
         return;
       }
 
       showAlert('Estado actualizado', 'success');
-      await loadCuadrantes();
     } catch (e) {
       showAlert(e.message, 'danger');
     }
@@ -843,6 +845,20 @@
         openEdit(id);
       } else if (action === 'delete') {
         openDelete(id);
+      } else if (action === 'rules') {
+        let cuadrante = state.cuadrantes.find(function (item) { return Number(item.id) === id; });
+        if (!cuadrante || typeof app.openAsignacionesValidarModal !== 'function') {
+          showAlert('No se pudo abrir la selección de reglas.', 'danger');
+          return;
+        }
+        app.openAsignacionesValidarModal({
+          mode: 'onboarding',
+          cuadranteId: id,
+          anio: cuadrante.anio_referencia,
+          mes: cuadrante.mes_referencia,
+        }).catch(function (error) {
+          showAlert(error.message || 'No se pudo abrir la selección de reglas.', 'danger');
+        });
       } else if (action === 'state') {
         changeState(id, btn.getAttribute('data-next-state'));
       }

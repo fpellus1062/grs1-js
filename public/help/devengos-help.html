@@ -56,7 +56,7 @@
         <ul class="small mb-0">
           <li><strong>Devengo:</strong> suma días al saldo.</li>
           <li><strong>Disfrute:</strong> resta días al saldo.</li>
-          <li><strong>Descanso:</strong> suma días al saldo.</li>
+          <li><strong>Descanso:</strong> resta días al saldo.</li>
           <li><strong>Regla:</strong> configuración que define cuándo y cuánto sumar o restar.</li>
           <li><strong>Borrador:</strong> entorno editable para preparar cálculos antes de consolidar.</li>
           <li><strong>Ledger de movimientos:</strong> historial real y fuente única de verdad para saldos.</li>
@@ -78,10 +78,16 @@
           <li>Qué servicio o grupo de actividades afecta.</li>
           <li>Qué empleo afecta (si aplica).</li>
           <li>Tipo de movimiento: devengo, disfrute o descanso.</li>
+          <li><strong>Categoría:</strong> Normal y Especial se calculan sobre el borrador de asignaciones y afectan a sus respectivas bolsas. Cuadrante afecta a la bolsa especial y se selecciona al crear el cuadrante.</li>
+          <li>Los movimientos generados por las reglas del cuadrante se registran con origen «cuadrante»;
+            su metadata incluye el identificador de la regla aplicada en <code>regla.id</code>.</li>
+          <li>Si se cierra la selección inicial, puede abrirse de nuevo con «Reglas» en la tarjeta del cuadrante. Una vez aplicadas, no pueden aplicarse otra vez ni modificarse las fechas del cuadrante.</li>
+          <li>Al eliminar un cuadrante no se revierten sus movimientos del ledger; cualquier ajuste se realiza manualmente.</li>
           <li>Valor por módulo.</li>
           <li>Condición de cálculo: en período o consecutivos.</li>
           <li>Días por módulo.</li>
           <li>Si aplica cruce con festivos.</li>
+          <li>Cuando hay reglas compatibles para festivos y no festivos, se aplica a cada día la regla correspondiente, sin duplicar movimientos.</li>
           <li>Vigencia desde y hasta.</li>
           <li>Prioridad.</li>
         </ul>
@@ -141,7 +147,7 @@
         </h5>
       </div>
       <div class="card-body">
-        <p class="small text-muted mb-2">Si varias reglas podrían aplicar, el motor prioriza la más específica según:
+        <p class="small text-muted mb-2">En cada categoría de asignaciones, si varias reglas podrían aplicar, el motor prioriza la más específica según:
         </p>
         <ol class="small mb-3">
           <li>Coincidencia exacta por servicio antes que grupo.</li>

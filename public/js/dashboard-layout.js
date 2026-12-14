@@ -901,9 +901,9 @@
     app._dashCuadranteContextKey = null;
     app._dashCuadranteContext = null;
     app._dashboardBorradores = [];
-    app._dashPernoctasCacheKey = null;
-    app._dashPernoctasPromise = null;
-    app._dashPernoctasRequest = (app._dashPernoctasRequest || 0) + 1;
+    if (typeof app.invalidateDashboardCargaAnual === 'function') {
+      app.invalidateDashboardCargaAnual();
+    }
   };
 
   app.markDashboardDataDirty = function markDashboardDataDirty() {
@@ -1698,15 +1698,6 @@
   }
 
   async function refreshDashboardFromCurrentFilters() {
-    let pernoctasRequest = (app._dashPernoctasRequest || 0) + 1;
-    app._dashPernoctasRequest = pernoctasRequest;
-    let pernoctasChart = document.getElementById('chartPernoctas');
-    let pernoctasPlaceholder = document.getElementById('chartPernoctasPlaceholder');
-    if (pernoctasChart) pernoctasChart.style.display = 'none';
-    if (pernoctasPlaceholder) {
-      pernoctasPlaceholder.textContent = 'Cargando pernoctas...';
-      pernoctasPlaceholder.style.display = '';
-    }
     let p = app._dashHeatmapPeriod || {};
     let anio = Number(p.anio);
     let mes = Number(p.mes);
@@ -1736,15 +1727,7 @@
         : 'Asignación: Definitivo';
 
     let range = getDashboardDateRange(anio, mes);
-    let contexto;
-    try {
-      contexto = await loadDashboardTemporalContext(borradorId, anio, mes);
-    } catch (error) {
-      if (pernoctasRequest === app._dashPernoctasRequest && pernoctasPlaceholder) {
-        pernoctasPlaceholder.textContent = 'No se pudieron cargar las pernoctas: ' + error.message;
-      }
-      throw error;
-    }
+    let contexto = await loadDashboardTemporalContext(borradorId, anio, mes);
     let alineacionInfo = app.getFuenteAlineacionInfo({
       source: fuente,
       borradores: app._dashboardBorradores,
@@ -1761,7 +1744,6 @@
     });
 
     await refreshDashboardSourceCharts(borradorId, anio, mes);
-    await refreshDashboardPernoctas(borradorId, anio, mes, contexto, pernoctasRequest);
   }
 
   function getDashboardHeaders() {
@@ -2163,8 +2145,7 @@
   }
 
   function renderDashboardNoFuenteData(message) {
-    app._dashPernoctasRequest = (app._dashPernoctasRequest || 0) + 1;
-    ['chartHeatmap2', 'chartGrupoNivel3Stack', 'chartMatrix', 'chartSituacion', 'chartPernoctas'].forEach(
+    ['chartHeatmap2', 'chartGrupoNivel3Stack', 'chartMatrix', 'chartSituacion'].forEach(
       function (elId) {
         let el = document.getElementById(elId);
         if (el) el.style.display = 'none';
@@ -2183,7 +2164,6 @@
       'chartGrupoNivel3StackPlaceholder',
       'chartMatrixPlaceholder',
       'chartActividadPlaceholder',
-      'chartPernoctasPlaceholder',
     ].forEach(function (elId) {
       let ph = document.getElementById(elId);
       if (!ph) return;
@@ -2241,8 +2221,6 @@
         return 'Agentes del nivel seleccionado';
       case 'grupo-nivel3':
         return 'Agentes de la categoría seleccionada';
-      case 'pernoctas':
-        return 'Agentes con pernoctas';
       case 'empleo':
         return 'Agentes del empleo seleccionado';
       case 'peloton':
@@ -2262,8 +2240,6 @@
         return 'chartHeatmap2';
       case 'grupo-nivel3':
         return 'chartGrupoNivel3Stack';
-      case 'pernoctas':
-        return 'chartPernoctas';
       case 'empleo':
         return 'chartEmpleo';
       case 'peloton':
@@ -2286,7 +2262,6 @@
       'chartMatrix',
       'chartHeatmap2',
       'chartGrupoNivel3Stack',
-      'chartPernoctas',
       'chartEmpleo',
       'chartPeloton',
     ].forEach(function (chartId) {
@@ -2359,6 +2334,8 @@
           normalizeDashboardColor(actividad && actividad.nivel_grupo_color) || '',
         categoriaNombre:
           String((actividad && actividad.grupo_nombre) || '').trim() || 'Sin grupo',
+        categoriaId: Number(actividad && actividad.grupo_id) || null,
+        grupoNivel3Id: Number(actividad && actividad.grupo_nivel3_id) || null,
         categoriaColor:
           normalizeDashboardColor(actividad && actividad.grupo_color) ||
           normalizeDashboardColor(actividad && actividad.nivel_grupo_color) ||
@@ -2394,6 +2371,8 @@
         nivelNombre: actividadMeta ? actividadMeta.nivelNombre : 'Sin nivel',
         nivelOrden: actividadMeta ? actividadMeta.nivelOrden : 9999,
         categoriaNombre: actividadMeta ? actividadMeta.categoriaNombre : 'Sin grupo',
+        categoriaId: actividadMeta ? actividadMeta.categoriaId : null,
+        grupoNivel3Id: actividadMeta ? actividadMeta.grupoNivel3Id : null,
         categoriaColor:
           (actividadMeta && (actividadMeta.categoriaColor || actividadMeta.nivelColor)) || '',
       };
@@ -2521,204 +2500,6 @@
         if (leftTip !== rightTip) return leftTip.localeCompare(rightTip, 'es');
         return String(left.nombre || '').localeCompare(String(right.nombre || ''), 'es');
       });
-  }
-
-  function buildDashboardPernoctas(data, contexto) {
-    let actividadMeta = buildDashboardActividadMetaMap(contexto.metaData);
-    let asignaciones = data.asignaciones;
-    let servicios = asignaciones
-      .filter(function (row) { return row.actividad_id != null; })
-      .map(function (row) {
-        return { asignacion_id: row.id, actividad_id: row.actividad_id };
-      });
-    let serviciosByAsignacion = buildDashboardServiciosByAsignacion(
-      servicios, 'asignacion_id', actividadMeta
-    );
-    return data.cuadrantes.map(function (cuadrante) {
-      let mes = Number(cuadrante.mes);
-      let label = getDashboardMesLabel(mes);
-      if (data.cuadrantes.filter(function (item) { return Number(item.mes) === mes; }).length > 1) {
-        label += ' · ' + cuadrante.nombre + ' (#' + cuadrante.id + ')';
-      }
-      let rows = asignaciones.filter(function (row) {
-        return Number(row.cuadrante_id) === Number(cuadrante.id);
-      });
-      let celdas = new Set(rows.map(function (row) {
-        return String(row.agente_id) + '|' + getRowIsoDate(row);
-      }));
-      return {
-        mes: mes,
-        label: label,
-        cuadrante: cuadrante,
-        consolidado: !!(cuadrante.tiene_canonico || cuadrante.tiene_definitivo),
-        count: (data.source === 'definitivo' && (cuadrante.tiene_definitivo || rows.length)) ||
-          (data.source === 'borrador' && cuadrante.tiene_borrador)
-          ? celdas.size : null,
-        rows: buildDashboardAgentDetailRows(rows, contexto.empleosMetaById, {
-          serviciosByAsignacion: serviciosByAsignacion,
-          includeAgentsWithoutServices: true,
-        }),
-      };
-    });
-  }
-
-  async function refreshDashboardPernoctas(borradorId, anio, mes, contexto, requestId, fuente) {
-    let chartEl = document.getElementById('chartPernoctas');
-    let placeholder = document.getElementById('chartPernoctasPlaceholder');
-    let info = document.getElementById('dashPernoctasInfo');
-    if (!chartEl || requestId !== app._dashPernoctasRequest) return;
-    let source = fuente || (borradorId ? 'borrador' : 'definitivo');
-    let params = new URLSearchParams({ anio: String(anio), mes: String(mes), source: source });
-    if (borradorId) params.set('borrador_id', String(borradorId));
-    let cacheKey = String(app.globalState.activeArsId || '') + '|' + params.toString();
-    chartEl.style.display = 'none';
-    if (placeholder) {
-      placeholder.textContent = 'Cargando pernoctas...';
-      placeholder.style.display = '';
-    }
-    if (info) info.textContent = '';
-    try {
-      if (app._dashPernoctasCacheKey !== cacheKey || !app._dashPernoctasPromise) {
-        app._dashPernoctasCacheKey = cacheKey;
-        app._dashPernoctasPromise = fetch('/api/asignaciones/stats/pernoctas-dashboard?' + params, {
-          headers: getDashboardHeaders(), cache: 'no-store',
-        }).then(async function (response) {
-          let data = await response.json();
-          if (!response.ok) throw new Error(data.error || data.message || 'Error al cargar pernoctas');
-          if (!Array.isArray(data.cuadrantes) || !Array.isArray(data.asignaciones)) {
-            throw new Error('Respuesta de pernoctas no válida');
-          }
-          data.source = source;
-          return data;
-        });
-      }
-      let data = await app._dashPernoctasPromise;
-      if (requestId !== app._dashPernoctasRequest) return;
-      let months = buildDashboardPernoctas(data, contexto);
-      if (!months.length) {
-        if (app._dashCharts && app._dashCharts.chartPernoctas) {
-          app._dashCharts.chartPernoctas.dispose();
-          delete app._dashCharts.chartPernoctas;
-        }
-        if (placeholder) placeholder.textContent = 'No hay cuadrantes para el año seleccionado.';
-        return;
-      }
-      if (!app._dashCharts) app._dashCharts = {};
-      if (app._dashCharts.chartPernoctas) app._dashCharts.chartPernoctas.dispose();
-      chartEl.style.display = 'block';
-      if (placeholder) placeholder.style.display = 'none';
-      if (info) {
-        info.textContent = source === 'borrador'
-          ? anio + ' · Un borrador por cuadrante · Cuadrantes completos'
-          : anio + ' · Definitivo · Cuadrantes completos';
-      }
-      let chart = echarts.init(chartEl, null, { renderer: 'svg' });
-      app._dashCharts.chartPernoctas = chart;
-      let estados = [
-        { name: 'Definitivo', color: '#198754', consolidado: true },
-        { name: 'Borrador'  , color: '#0d6efd', consolidado: false },
-      ];
-      chart.setOption({
-        legend: {
-          data: estados.map(function (estado) { return estado.name; }),
-          selectedMode: false,
-          top: 10,
-          left: 'center',
-          orient: 'horizontal'
-      },
-        tooltip: {
-          trigger: 'axis',
-          axisPointer: { type: 'shadow' },
-          formatter: function (items) {
-            if (!items.length || !months[items[0].dataIndex]) return '';
-            let item = months[items[0].dataIndex];
-            let value = item.count == null ? 'Sin datos de la fuente' : item.count + ' pernoctas';
-            let estado = item.consolidado ? estados[0].name : estados[1].name;
-            let borrador = item.cuadrante.borrador;
-            let version = source === 'borrador' && borrador
-              ? ' · ' + (borrador.nombre || 'Borrador #' + borrador.id) +
-                (borrador.version ? ' v' + borrador.version : '')
-              : '';
-            return app.escapeHtml(item.label + ': ' + value + ' · ' + estado + version);
-          },
-        },
-        grid: { left: 30, right: 25, top: 55, bottom: 20, containLabel: true },
-        xAxis: { type: 'category', data: months.map(function (item) { return item.label; }), triggerEvent: true },
-        yAxis: { type: 'value', name: 'Pernoctas', minInterval: 1 },
-        series: estados.flatMap(function (estado) {
-          return [{
-            name: estado.name, type: 'bar', stack: 'pernoctas', barMaxWidth: 48,
-            itemStyle: { color: estado.color },
-            label: { show: true, position: 'top' },
-            data: months.map(function (item) {
-              return item.consolidado === estado.consolidado && item.count > 0 ? item.count : null;
-            }),
-          }, {
-            name: estado.name, type: 'scatter', symbolSize: 10,
-            itemStyle: { color: estado.color },
-            label: {
-              show: true, position: 'top',
-              formatter: function (params) { return months[params.dataIndex].count == null ? 'Sin datos' : '0'; },
-            },
-            data: months.map(function (item) {
-              return item.consolidado === estado.consolidado && (item.count === null || item.count === 0)
-                ? [item.label, 0] : null;
-            }),
-          }];
-        }),
-      });
-      chart.on('click', function (event) {
-        if (requestId !== app._dashPernoctasRequest) return;
-        let index = event.componentType === 'xAxis'
-          ? months.findIndex(function (item) { return item.label === event.value; })
-          : event.componentType === 'series' ? event.dataIndex : -1;
-        let item = months[index];
-        if (!item) return;
-        setDashboardDetalleSelection('pernoctas', item.mes);
-        renderDashboardActividadDetalleSelection({
-          label: item.cuadrante ? item.cuadrante.nombre : item.label,
-          rows: item.rows,
-        }, { periodoLabel: item.label + ' ' + anio });
-        if (item.count === null) {
-          let refs = getDashboardActividadDetalleElements();
-          let message = source === 'borrador' ? 'Sin borradores activos' : 'Sin datos definitivos';
-          if (refs.info) refs.info.textContent = message;
-          if (refs.empty) refs.empty.textContent = message + ' para ' + item.label + ' ' + anio + '.';
-        }
-      });
-    } catch (error) {
-      if (requestId !== app._dashPernoctasRequest) return;
-      if (app._dashPernoctasCacheKey === cacheKey) app._dashPernoctasPromise = null;
-      chartEl.style.display = 'none';
-      if (placeholder) {
-        placeholder.textContent = 'No se pudieron cargar las pernoctas: ' + error.message;
-        placeholder.style.display = '';
-      }
-      console.error('[Dashboard] Error cargando pernoctas:', error);
-    }
-  }
-
-  async function refreshDashboardPernoctasSinBorrador(anio, mes) {
-    let requestId = (app._dashPernoctasRequest || 0) + 1;
-    app._dashPernoctasRequest = requestId;
-    try {
-      let headers = getDashboardHeaders();
-      let [response, agentesMeta] = await Promise.all([
-        fetch('/api/asignaciones/meta', { headers: headers, cache: 'no-store' }),
-        loadDashboardAgentesMetaCached(headers),
-      ]);
-      if (!response.ok) throw new Error('No se pudieron cargar las actividades');
-      let metaData = await response.json();
-      await refreshDashboardPernoctas(null, anio, mes, {
-        metaData: metaData,
-        empleosMetaById: buildDashboardEmpleosMetaMap(agentesMeta),
-      }, requestId, 'borrador');
-    } catch (error) {
-      if (requestId !== app._dashPernoctasRequest) return;
-      let placeholder = document.getElementById('chartPernoctasPlaceholder');
-      if (placeholder) placeholder.textContent = 'No se pudieron cargar las pernoctas: ' + error.message;
-      console.error('[Dashboard] Error cargando pernoctas:', error);
-    }
   }
 
   function renderDashboardActividadDetalleSelection(detail, meta) {
@@ -3159,6 +2940,9 @@
     if (anioSel && !anioSel.dataset.bound) {
       anioSel.dataset.bound = '1';
       anioSel.addEventListener('change', function () {
+        if (typeof app.refreshDashboardCargaAnual === 'function') {
+          app.refreshDashboardCargaAnual(Number(anioSel.value));
+        }
         app.loadDashboardBorradores();
       });
     }
@@ -3205,6 +2989,9 @@
     );
     let anio = selected.anio;
     let mes = selected.mes;
+    if (typeof app.refreshDashboardCargaAnual === 'function') {
+      app.refreshDashboardCargaAnual(anio);
+    }
 
     if (!anio || !mes) {
       app._dashboardBorradores = [];
@@ -3289,7 +3076,6 @@
           'Sin borradores disponibles para el período seleccionado.'
         );
         renderDashboardNoFuenteData('Sin borradores para este período.');
-        await refreshDashboardPernoctasSinBorrador(anio, mes);
         return;
       }
 
@@ -3710,27 +3496,21 @@
         }
 
         let actividadToCategoria = new Map();
-        let detailColorByLabel = new Map();
         let categorias = new Map();
         actividadMetaMap.forEach(function (actividadMeta, actividadId) {
-          if (Number(actividadMeta.nivelOrden) !== 3) return;
+          if (!actividadMeta.grupoNivel3Id && Number(actividadMeta.nivelOrden) !== 3) return;
 
           let categoriaNombre = actividadMeta.categoriaNombre || 'Sin grupo';
           let categoriaColor =
             actividadMeta.categoriaColor || actividadMeta.nivelColor || GC_GREEN;
-          let detalleLabel = actividadMeta.label;
-          let detalleColor = actividadMeta.color || categoriaColor || GC_GREEN;
+          let categoriaKey = actividadMeta.categoriaId
+            ? 'id:' + actividadMeta.categoriaId
+            : 'nombre:' + categoriaNombre;
 
-          actividadToCategoria.set(actividadId, categoriaNombre);
-          if (!detailColorByLabel.has(categoriaNombre)) {
-            detailColorByLabel.set(categoriaNombre, new Map());
-          }
-          if (!detailColorByLabel.get(categoriaNombre).has(detalleLabel)) {
-            detailColorByLabel.get(categoriaNombre).set(detalleLabel, detalleColor);
-          }
-
-          if (!categorias.has(categoriaNombre)) {
-            categorias.set(categoriaNombre, {
+          actividadToCategoria.set(actividadId, categoriaKey);
+          if (!categorias.has(categoriaKey)) {
+            categorias.set(categoriaKey, {
+              id: categoriaKey,
               nombre: categoriaNombre,
               color: categoriaColor,
             });
@@ -3746,22 +3526,17 @@
         serviciosByAsig.forEach(function (serviceItems, asignacionId) {
           serviceItems.forEach(function (serviceItem) {
             let actividadId = Number(serviceItem && serviceItem.actId);
-            let categoriaNombre = actividadToCategoria.get(actividadId);
-            let detalleMeta = serviceItem;
+            let categoriaKey = actividadToCategoria.get(actividadId);
             if (!Number.isInteger(asignacionId) || asignacionId <= 0) return;
-            if (!categoriaNombre) return;
-            if (!detalleMeta) return;
+            if (!categoriaKey) return;
             if (!categoriasByAsignacion.has(asignacionId)) {
               categoriasByAsignacion.set(asignacionId, []);
             }
-            categoriasByAsignacion.get(asignacionId).push({
-              categoriaNombre: categoriaNombre,
-              detalleLabel: detalleMeta.label,
-            });
+            categoriasByAsignacion.get(asignacionId).push(categoriaKey);
           });
         });
 
-        let dayCategoriaDetailAgents = new Map();
+        let dayCategoriaAgents = new Map();
         rows.forEach(function (row) {
           let asignacionId = Number(row && row.id);
           let agenteId = Number(row && row.agente_id);
@@ -3772,21 +3547,17 @@
           if (!iso) return;
           if (!itemsAsignacion || !itemsAsignacion.length) return;
 
-          if (!dayCategoriaDetailAgents.has(iso)) dayCategoriaDetailAgents.set(iso, new Map());
-          itemsAsignacion.forEach(function (item) {
-            let dayMap = dayCategoriaDetailAgents.get(iso);
-            if (!dayMap.has(item.categoriaNombre)) {
-              dayMap.set(item.categoriaNombre, new Map());
+          if (!dayCategoriaAgents.has(iso)) dayCategoriaAgents.set(iso, new Map());
+          itemsAsignacion.forEach(function (categoriaKey) {
+            let dayMap = dayCategoriaAgents.get(iso);
+            if (!dayMap.has(categoriaKey)) {
+              dayMap.set(categoriaKey, new Set());
             }
-            let categoryMap = dayMap.get(item.categoriaNombre);
-            if (!categoryMap.has(item.detalleLabel)) {
-              categoryMap.set(item.detalleLabel, new Set());
-            }
-            categoryMap.get(item.detalleLabel).add(agenteId);
+            dayMap.get(categoriaKey).add(agenteId);
           });
         });
 
-        let fechas = Array.from(dayCategoriaDetailAgents.keys()).sort(function (a, b) {
+        let fechas = Array.from(dayCategoriaAgents.keys()).sort(function (a, b) {
           return a.localeCompare(b);
         });
 
@@ -3799,55 +3570,19 @@
 
         let categoriasArr = Array.from(categorias.entries())
           .map(function (entry) {
-            let categoriaNombre = entry[0];
+            let categoriaKey = entry[0];
             let meta = entry[1] || {};
-            let detailTotals = new Map();
-
-            fechas.forEach(function (iso) {
-              let dayMap = dayCategoriaDetailAgents.get(iso);
-              let categoryMap = dayMap ? dayMap.get(categoriaNombre) : null;
-              if (!categoryMap) return;
-              categoryMap.forEach(function (agentsSet, detalleLabel) {
-                let current = detailTotals.get(detalleLabel) || 0;
-                detailTotals.set(detalleLabel, current + (agentsSet ? agentsSet.size : 0));
-              });
-            });
-
-            let details = Array.from(detailTotals.entries())
-              .map(function (detailEntry) {
-                let detailLabel = detailEntry[0];
-                let total = detailEntry[1] || 0;
-                let categoryColors = detailColorByLabel.get(categoriaNombre);
-                let detalleColor =
-                  (categoryColors && categoryColors.get(detailLabel)) || GC_GREEN;
-                return {
-                  label: detailLabel,
-                  color: detalleColor,
-                  total: total,
-                };
-              })
-              .filter(function (item) {
-                return item.total > 0;
-              })
-              .sort(function (a, b) {
-                if (b.total !== a.total) return b.total - a.total;
-                return String(a.label || '').localeCompare(
-                  String(b.label || ''),
-                  'es',
-                  { sensitivity: 'base' }
-                );
-              });
-
-            let total = details.reduce(function (sum, detail) {
-              return sum + (detail.total || 0);
+            let total = fechas.reduce(function (sum, iso) {
+              let dayMap = dayCategoriaAgents.get(iso);
+              let agents = dayMap && dayMap.get(categoriaKey);
+              return sum + (agents ? agents.size : 0);
             }, 0);
 
             return {
-              id: categoriaNombre,
-              nombre: meta.nombre || categoriaNombre,
+              id: categoriaKey,
+              nombre: meta.nombre,
               color: meta.color || GC_GREEN,
               total: total,
-              details: details,
             };
           })
           .filter(function (item) {
@@ -3943,42 +3678,34 @@
             nameTextStyle: { fontSize: 10 },
             axisLabel: { fontSize: 10 },
           },
-          series: categoriasArr.reduce(function (seriesList, item) {
-            item.details.forEach(function (detail) {
-              let selectedKey = String(
-                getDashboardDetalleSelectionKey('grupo-nivel3') || ''
-              );
-              seriesList.push({
-                name: item.nombre + ' · ' + detail.label,
-                type: 'bar',
-                stack: 'no-disponibles',
-                barMaxWidth: 24,
-                itemStyle: { color: detail.color || item.color || GC_GREEN },
-                emphasis: { focus: 'series' },
-                data: fechas.map(function (iso) {
-                  let dayMap = dayCategoriaDetailAgents.get(iso);
-                  let categoryMap = dayMap ? dayMap.get(item.id) : null;
-                  let agents = categoryMap ? categoryMap.get(detail.label) : null;
-                  let currentKey = [item.nombre, detail.label, iso].join('|');
-                  let isSelected = !!selectedKey && currentKey === selectedKey;
-                  return {
-                    value: agents ? agents.size : 0,
-                    category: item.nombre,
-                    detail: detail.label,
-                    itemStyle: isSelected
-                      ? {
-                          borderColor: '#1f2937',
-                          borderWidth: 2,
-                          shadowBlur: 8,
-                          shadowColor: 'rgba(31,41,55,0.28)',
-                        }
-                      : undefined,
-                  };
-                }),
-              });
-            });
-            return seriesList;
-          }, []),
+          series: categoriasArr.map(function (item) {
+            let selectedKey = String(getDashboardDetalleSelectionKey('grupo-nivel3') || '');
+            return {
+              name: item.nombre,
+              type: 'bar',
+              stack: 'no-disponibles',
+              barMaxWidth: 24,
+              itemStyle: { color: item.color },
+              emphasis: { focus: 'series' },
+              data: fechas.map(function (iso) {
+                let dayMap = dayCategoriaAgents.get(iso);
+                let agents = dayMap ? dayMap.get(item.id) : null;
+                let isSelected = selectedKey === JSON.stringify([item.id, iso]);
+                return {
+                  value: agents ? agents.size : 0,
+                  categoryKey: item.id,
+                  itemStyle: isSelected
+                    ? {
+                        borderColor: '#1f2937',
+                        borderWidth: 2,
+                        shadowBlur: 8,
+                        shadowColor: 'rgba(31,41,55,0.28)',
+                      }
+                    : undefined,
+                };
+              }),
+            };
+          }),
         });
 
         chart.off('click');
@@ -3994,27 +3721,23 @@
             });
           }
           let fecha = fechas[Number(params && params.dataIndex)] || '';
-          let dataItem = /** @type {{ category?: unknown, detail?: unknown } | null} */ (
+          let dataItem = /** @type {{ categoryKey?: unknown } | null} */ (
             params && params.data && typeof params.data === 'object'
               ? params.data
               : null
           );
-          let categoriaNombre = String(dataItem && dataItem.category ? dataItem.category : '').trim();
-          let detailLabel = String(dataItem && dataItem.detail ? dataItem.detail : '').trim();
-          if (!fecha || !categoriaNombre || !detailLabel) return;
+          let categoriaKey = String(dataItem && dataItem.categoryKey || '');
+          let categoria = categorias.get(categoriaKey);
+          if (!fecha || !categoria) return;
 
-          let selectionKey = [categoriaNombre, detailLabel, fecha].join('|');
+          let selectionKey = JSON.stringify([categoriaKey, fecha]);
           let detailRows = buildDashboardAgentDetailRows(rows, empleosMetaById, {
             serviciosByAsignacion: serviciosByAsig,
             assignmentFilter: function (row) {
               return getRowIsoDate(row) === fecha;
             },
             serviceFilter: function (serviceItem) {
-              return (
-                String((serviceItem && serviceItem.categoriaNombre) || '') ===
-                  categoriaNombre &&
-                String((serviceItem && serviceItem.label) || '') === detailLabel
-              );
+              return actividadToCategoria.get(Number(serviceItem && serviceItem.actId)) === categoriaKey;
             },
           });
 
@@ -4022,12 +3745,7 @@
           renderDashboardActividadDetalleSelection(
             {
               key: selectionKey,
-              label:
-                categoriaNombre +
-                ' · ' +
-                detailLabel +
-                ' · ' +
-                formatDashboardDiaLabel(fecha),
+              label: categoria.nombre + ' · ' + formatDashboardDiaLabel(fecha),
               rows: detailRows,
             },
             {
@@ -4039,34 +3757,29 @@
 
         let selectedGrupoNivel3Key = getDashboardDetalleSelectionKey('grupo-nivel3');
         if (selectedGrupoNivel3Key) {
-          let selectedParts = String(selectedGrupoNivel3Key).split('|');
-          if (selectedParts.length === 3) {
-            let selectedCategoria = selectedParts[0];
-            let selectedDetail = selectedParts[1];
-            let selectedFecha = selectedParts[2];
+          let selectedCategoria = categoriasArr.find(function (item) {
+            return fechas.some(function (fecha) {
+              return JSON.stringify([item.id, fecha]) === selectedGrupoNivel3Key;
+            });
+          });
+          if (selectedCategoria) {
+            let selectedFecha = fechas.find(function (fecha) {
+              return JSON.stringify([selectedCategoria.id, fecha]) === selectedGrupoNivel3Key;
+            });
             let selectedRows = buildDashboardAgentDetailRows(rows, empleosMetaById, {
               serviciosByAsignacion: serviciosByAsig,
               assignmentFilter: function (row) {
                 return getRowIsoDate(row) === selectedFecha;
               },
               serviceFilter: function (serviceItem) {
-                return (
-                  String((serviceItem && serviceItem.categoriaNombre) || '') ===
-                    selectedCategoria &&
-                  String((serviceItem && serviceItem.label) || '') === selectedDetail
-                );
+                return actividadToCategoria.get(Number(serviceItem && serviceItem.actId)) === selectedCategoria.id;
               },
             });
             if (selectedRows.length) {
               renderDashboardActividadDetalleSelection(
                 {
                   key: selectedGrupoNivel3Key,
-                  label:
-                    selectedCategoria +
-                    ' · ' +
-                    selectedDetail +
-                    ' · ' +
-                    formatDashboardDiaLabel(selectedFecha),
+                  label: selectedCategoria.nombre + ' · ' + formatDashboardDiaLabel(selectedFecha),
                   rows: selectedRows,
                 },
                 {
@@ -5299,6 +5012,16 @@
     ) {
       Promise.resolve(app.loadAsignacionesCuadrante()).catch((error) => {
         console.error('Error refreshing asignaciones grid:', error);
+      });
+    }
+
+    if (
+      targetSection === 'ledger' &&
+      app.initializedSections[targetSection] &&
+      typeof app.refreshLedger === 'function'
+    ) {
+      Promise.resolve(app.refreshLedger()).catch((error) => {
+        console.error('Error refreshing ledger:', error);
       });
     }
 

@@ -42,6 +42,7 @@
     selectedGrupoNivel: null,
     draggingGrupoId: null,
     dragOverGrupoId: null,
+    confirmingGrupoMove: false,
     tabulatorGrupos: null,
     tabulatorActividades: null,
     actividadesTableBuilt: false,
@@ -1075,6 +1076,7 @@
   }
 
   async function handleTreeDrop(sourceId, targetId) {
+    if (state.confirmingGrupoMove) return;
     if (!sourceId || !targetId) return;
     if (Number(sourceId) === Number(targetId)) return;
 
@@ -1099,20 +1101,43 @@
       return;
     }
 
-    let confirmed = window.confirm(
-      'Mover "' +
-        source.nombre +
-        '" para que dependa de "' +
-        target.nombre +
-        '"?'
-    );
-    if (!confirmed) return;
-
-    try {
-      await moveGrupoToParent(sourceId, targetId);
-    } catch (e) {
-      showAlert('alertContainerGrupoJer', e.message, 'danger');
+    let modalEl = document.getElementById('modalMoverGrupoJer');
+    let btn = document.getElementById('btnConfirmMoverGrupoJer');
+    let origenEl = document.getElementById('moverGrupoJerOrigen');
+    let destinoEl = document.getElementById('moverGrupoJerDestino');
+    if (!modalEl || !btn || !origenEl || !destinoEl) {
+      showAlert('alertContainerGrupoJer', 'No se pudo abrir la confirmación del movimiento', 'danger');
+      return;
     }
+
+    origenEl.textContent = source.nombre;
+    destinoEl.textContent = target.nombre;
+    let modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    let confirmed = false;
+    state.confirmingGrupoMove = true;
+    let handler = async function () {
+      if (confirmed) return;
+      confirmed = true;
+      // @ts-ignore
+      btn.disabled = true;
+      modal.hide();
+      try {
+        await moveGrupoToParent(sourceId, targetId);
+      } catch (e) {
+        showAlert('alertContainerGrupoJer', e.message, 'danger');
+      } finally {
+        state.confirmingGrupoMove = false;
+        // @ts-ignore
+        btn.disabled = false;
+      }
+    };
+    modalEl.addEventListener('hide.bs.modal', function cleanup() {
+      btn.removeEventListener('click', handler);
+      modalEl.removeEventListener('hide.bs.modal', cleanup);
+      if (!confirmed) state.confirmingGrupoMove = false;
+    });
+    btn.addEventListener('click', handler);
+    modal.show();
   }
 
   // ─── Data Loading ────────────────────────────────────────────────────────

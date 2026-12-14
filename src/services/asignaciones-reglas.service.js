@@ -1,7 +1,7 @@
 const db = require('../config/db');
-const { randomUUID } = require('crypto');
 const { DateTime } = require('luxon');
 const { withRetry } = require('../utils/retry');
+const { BOLSAS, BOLSA_SQL, bolsaSql, normalizeBolsa } = require('../utils/bolsaDevengo');
 
 let _ledgerObservacionesColumnCache = null;
 
@@ -116,7 +116,7 @@ function normalizeCategoriaRegla(raw) {
   if (value === 'Regla_Especial' || value === 'Descanso_Semanal_Cuadrante') {
     return 'Regla_Especial';
   }
-  const allowed = ['Regla_Normal', 'Regla_Especial'];
+  const allowed = ['Regla_Normal', 'Regla_Especial', 'Regla_Cuadrante'];
   if (!allowed.includes(value)) {
     throw new Error('Categoria de regla inválida');
   }
@@ -317,7 +317,7 @@ async function resolveApplicableRule({
   return result.rows[0] || null;
 }
 
-async function getSaldoAnterior({ arsUnidadId, agenteId, empleoId, fecha }) {
+async function getSaldoAnterior({ arsUnidadId, agenteId, empleoId, fecha, bolsa = 'normal' }) {
   const empleoIdNormalized = normalizeEmpleoId(empleoId);
   const result = await db.query(
     `SELECT COALESCE(SUM(signo * cantidad_dias), 0)::numeric(12,2) AS saldo
@@ -325,8 +325,9 @@ async function getSaldoAnterior({ arsUnidadId, agenteId, empleoId, fecha }) {
       WHERE ars_unidad_id::text = $1::text
         AND agente_id = $2
         AND COALESCE(empleo_id::text, '__NULL__') = COALESCE($3::text, '__NULL__')
+        AND ${BOLSA_SQL} = $5
         AND fecha < $4::date`,
-    [arsUnidadId, agenteId, empleoIdNormalized, fecha]
+    [arsUnidadId, agenteId, empleoIdNormalized, fecha, bolsa]
   );
 
   return Number(result.rows[0]?.saldo || 0);
@@ -406,7 +407,9 @@ async function getDiasBorrador({
   actividadIdFiltro,
   grupoIdFiltro,
   excluirFestivos,
+  soloFestivos,
   tipoDia,
+  client,
 }) {
   const scope = String(condicionAlcance || 'cualquier_actividad');
   const params = [arsUnidadId, borradorId, agenteId];
@@ -455,7 +458,7 @@ async function getDiasBorrador({
          )
     )`;
 
-  if (tipoDiaNorm === 'festivo') {
+  if (tipoDiaNorm === 'festivo' || soloFestivos) {
     where.push(festivoAbSql);
   } else if (tipoDiaNorm === 'fin_semana') {
     where.push('EXTRACT(ISODOW FROM ab.fecha::date) IN (6,7)');
@@ -480,7 +483,7 @@ async function getDiasBorrador({
     )`);
   }
 
-  const result = await db.query(
+  const result = await (client || db).query(
     `${withRecursive}
      SELECT DISTINCT ab.fecha::date::text AS fecha
        FROM asignaciones_borrador ab
@@ -1069,15 +1072,12 @@ exports.persistirMovimientoManual = async (input, user, arsUnidadId) => {
       throw new Error('Actividad inválida para persistencia manual');
     }
 
-    const sourceKey = `manual:${arsUnidadId}:${preview.agente.id}:${actividadMovimientoId}:${fecha}:${randomUUID()}`;
-
     const tipoMovimiento = String(
       (preview && preview.regla && preview.regla.tipo_movimiento) || ''
     )
       .trim()
       .toLowerCase();
-    const signoMovimiento =
-      tipoMovimiento === 'disfrute' ? -1 : 1;
+    const signoMovimiento = tipoMovimiento === 'devengo' ? 1 : -1;
 
     const metadata = {
       manual: true,
@@ -1115,9 +1115,9 @@ exports.persistirMovimientoManual = async (input, user, arsUnidadId) => {
       Number(preview.cantidad),
       Number(preview.saldo_anterior),
       Number(preview.saldo_proyectado),
-      sourceKey,
       JSON.stringify(metadata),
       userId,
+      normalizeBolsa(preview.bolsa),
     ];
     if (hasObservacionesColumn) {
       insertParams.push(observaciones);
@@ -1128,12 +1128,12 @@ exports.persistirMovimientoManual = async (input, user, arsUnidadId) => {
           (ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
            borrador_id, anio, mes, fecha, origen, tipo_movimiento,
            signo, cantidad_dias, saldo_antes, saldo_despues,
-         source_kind, source_key, metadata, usuario_id${observacionesColumnSql})
+         source_kind, metadata, usuario_id, bolsa${observacionesColumnSql})
        VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8::date,'manual',$9,$10,$11,$12,$13,
-           'manual',$14,$15::jsonb,$16${observacionesValueSql})
+           'manual',$14::jsonb,$15,$16${observacionesValueSql})
        RETURNING id, ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
                  anio, mes, fecha::text AS fecha, origen, tipo_movimiento,
-                 signo, cantidad_dias, saldo_antes, saldo_despues, source_key, created_at`,
+                 signo, cantidad_dias, saldo_antes, saldo_despues, bolsa, created_at`,
       insertParams
     );
 
@@ -1168,6 +1168,41 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
     withTransaction(async (client) => {
       const results = [];
       const hasObservacionesColumn = await hasLedgerObservacionesColumn(client);
+      let cuadrante = null;
+      const reglasCuadrante = new Map();
+      const paresCuadrante = new Set();
+      if (input.cuadrante_id) {
+        const { rows } = await client.query(
+          `SELECT id, fecha_inicio::text, fecha_fin::text, anio_referencia, mes_referencia
+             FROM cuadrantes_planificacion
+            WHERE id = $1 AND ars_unidad_id::text = $2::text AND estado <> 'archivado'
+            FOR UPDATE`,
+          [input.cuadrante_id, arsUnidadId]
+        );
+        cuadrante = rows[0];
+        if (!cuadrante) throw new Error('Cuadrante no encontrado o archivado');
+        const existing = await client.query(
+          `SELECT 1 FROM asignaciones_ledger_movimientos
+            WHERE ars_unidad_id::text = $1::text
+              AND metadata->>'cuadrante_id' = $2::text
+              AND metadata->>'origen' = 'regla_cuadrante'
+            LIMIT 1`,
+          [arsUnidadId, cuadrante.id]
+        );
+        if (existing.rows.length) throw new Error('El cuadrante ya tiene reglas aplicadas');
+        const ids = Array.from(new Set(items.map((item) => Number(item.regla_override && item.regla_override._regla_id))));
+        if (ids.some((id) => !Number.isInteger(id) || id <= 0)) throw new Error('Regla de cuadrante inválida');
+        const reglas = await client.query(
+          `SELECT * FROM asignaciones_reglas
+            WHERE ars_unidad_id::text = $1::text AND id = ANY($2::int[])
+              AND activo = true AND categoria_regla = 'Regla_Cuadrante'
+              AND vigencia_desde <= $3::date
+              AND (vigencia_hasta IS NULL OR vigencia_hasta >= $4::date)`,
+          [arsUnidadId, ids, cuadrante.fecha_fin, cuadrante.fecha_inicio]
+        );
+        for (const regla of reglas.rows) reglasCuadrante.set(Number(regla.id), regla);
+        if (reglasCuadrante.size !== ids.length) throw new Error('Alguna regla de cuadrante no está vigente');
+      }
 
       for (const itemInput of items) {
         const arsId = arsUnidadId || 'default';
@@ -1178,17 +1213,41 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
           throw new Error(`agente_id inválido: ${itemInput.agente_id}`);
         }
         const agenteResult = await client.query(
-          `SELECT id, tip, empleo_id FROM agentes WHERE id = $1`,
-          [agenteId]
+          `SELECT id, tip, empleo_id FROM agentes WHERE id = $1 AND ars_unidad_id::text = $2::text AND fecha_baja IS NULL`,
+          [agenteId, arsId]
         );
         if (!agenteResult.rows.length) {
           throw new Error(`Agente no encontrado: ${agenteId}`);
         }
         const agenteReal = agenteResult.rows[0];
+        let previewInput = itemInput;
+        if (cuadrante) {
+          const reglaId = Number(itemInput.regla_override._regla_id);
+          const regla = reglasCuadrante.get(reglaId);
+          const key = `${agenteId}:${reglaId}`;
+          if (paresCuadrante.has(key)) throw new Error('Agente y regla duplicados en el cuadrante');
+          paresCuadrante.add(key);
+          if (regla.empleo_id && String(regla.empleo_id) !== String(agenteReal.empleo_id)) {
+            continue;
+          }
+          if (Number(itemInput.actividad_id || 0) !== Number(regla.actividad_id || 0)) {
+            throw new Error('La actividad no corresponde a la regla de cuadrante');
+          }
+          previewInput = {
+            ...itemInput,
+            fecha: String(regla.vigencia_desde) > cuadrante.fecha_inicio
+              ? String(regla.vigencia_desde).slice(0, 10)
+              : cuadrante.fecha_inicio,
+            fecha_hasta: regla.vigencia_hasta && String(regla.vigencia_hasta) < cuadrante.fecha_fin
+              ? String(regla.vigencia_hasta).slice(0, 10)
+              : cuadrante.fecha_fin,
+            regla_override: { ...regla, _regla_id: reglaId },
+          };
+        }
 
         // Recalcular preview por agente para evitar reutilizar cantidades de un snapshot compartido.
         const preview = await calculatePreviewImpacto(
-          Object.assign({}, itemInput, {
+          Object.assign({}, previewInput, {
             agente_id: agenteId,
             preview_snapshot: null,
           }),
@@ -1218,14 +1277,13 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
 
         const fecha = fechaBase.toISODate();
         const fechaDt = DateTime.fromISO(fecha, { zone: 'utc' });
-        const anio = fechaDt.year;
-        const mes = fechaDt.month;
-        const actividadMovimientoId = Number(itemInput.actividad_id);
-        if (!Number.isInteger(actividadMovimientoId) || actividadMovimientoId === 0) {
+        const anio = cuadrante ? Number(cuadrante.anio_referencia) : fechaDt.year;
+        const mes = cuadrante ? Number(cuadrante.mes_referencia) : fechaDt.month;
+        const actividadMovimientoId = itemInput.actividad_id == null ? null : Number(itemInput.actividad_id);
+        if ((!cuadrante && actividadMovimientoId == null) ||
+            (actividadMovimientoId != null && (!Number.isInteger(actividadMovimientoId) || actividadMovimientoId <= 0))) {
           throw new Error('Actividad inválida para persistencia manual');
         }
-
-        const sourceKey = `manual:${arsId}:${agenteId}:${actividadMovimientoId}:${fecha}:${randomUUID()}`;
 
         const tipoMovimiento = String(
           (preview && preview.regla && preview.regla.tipo_movimiento) || ''
@@ -1233,18 +1291,23 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
           .trim()
           .toLowerCase();
         const signoMovimiento =
-          tipoMovimiento === 'disfrute' ? -1 : 1;
+          tipoMovimiento === 'devengo' ? 1 : -1;
+        const reglaIdMovimiento = cuadrante
+          ? Number(itemInput.regla_override._regla_id)
+          : Number(preview.regla.id) > 0 ? Number(preview.regla.id) : null;
 
         // Recalcular saldo real del agente desde la DB (el snapshot puede ser compartido)
         const empleoIdNorm = normalizeEmpleoId(agenteReal.empleo_id || null);
+        const bolsaMov = normalizeBolsa(preview.bolsa);
         const saldoResult = await client.query(
           `SELECT COALESCE(SUM(signo * cantidad_dias), 0)::numeric(12,2) AS saldo
              FROM asignaciones_ledger_movimientos
             WHERE ars_unidad_id::text = $1::text
               AND agente_id = $2
               AND COALESCE(empleo_id::text, '__NULL__') = COALESCE($3::text, '__NULL__')
+              AND ${BOLSA_SQL} = $5
               AND fecha < $4::date`,
-          [arsId, agenteId, empleoIdNorm, fecha]
+          [arsId, agenteId, empleoIdNorm, fecha, bolsaMov]
         );
         const saldoAnterior = Number(saldoResult.rows[0]?.saldo || 0);
         const saldoProyectado = Number((saldoAnterior + signoMovimiento * cantidad).toFixed(2));
@@ -1258,6 +1321,11 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
           fecha_hasta: preview.fecha_hasta,
           base_calculo: preview.base_calculo,
           cruces_festivos: preview.cruces_festivos,
+          ...(cuadrante ? {
+            origen: 'regla_cuadrante',
+            cuadrante_id: Number(cuadrante.id),
+            regla: { id: reglaIdMovimiento },
+          } : {}),
         };
 
         const userId = user && user.id ? Number(user.id) : null;
@@ -1266,7 +1334,7 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
           ? ', observaciones'
           : '';
         const observacionesValueSql = hasObservacionesColumn
-          ? ',$17'
+          ? ',$18'
           : '';
 
         // Insertar movimiento dentro de la transacción
@@ -1275,7 +1343,7 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
           agenteId,
           agenteReal.empleo_id || null,
           actividadMovimientoId,
-          Number(preview.regla.id) > 0 ? Number(preview.regla.id) : null,
+          reglaIdMovimiento,
           anio,
           mes,
           fecha,
@@ -1284,9 +1352,10 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
           cantidad,
           saldoAnterior,
           saldoProyectado,
-          sourceKey,
           JSON.stringify(metadata),
           userId,
+          bolsaMov,
+          cuadrante ? 'cuadrante' : 'manual',
         ];
         if (hasObservacionesColumn) {
           insertParams.push(observaciones);
@@ -1297,12 +1366,12 @@ exports.persistirMovimientoManualBulk = async (input, user, arsUnidadId) => {
               (ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
                borrador_id, anio, mes, fecha, origen, tipo_movimiento,
                signo, cantidad_dias, saldo_antes, saldo_despues,
-             source_kind, source_key, metadata, usuario_id${observacionesColumnSql})
-           VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8::date,'manual',$9,$10,$11,$12,$13,
-               'manual',$14,$15::jsonb,$16${observacionesValueSql})
+             source_kind, metadata, usuario_id, bolsa${observacionesColumnSql})
+           VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8::date,$17,$9,$10,$11,$12,$13,
+               'manual',$14::jsonb,$15,$16${observacionesValueSql})
            RETURNING id, ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
                      anio, mes, fecha::text AS fecha, origen, tipo_movimiento,
-                     signo, cantidad_dias, saldo_antes, saldo_despues, source_key, created_at`,
+                     signo, cantidad_dias, saldo_antes, saldo_despues, bolsa, created_at`,
           insertParams
         );
 
@@ -1378,6 +1447,12 @@ exports.persistirAjusteAgentesBulk = async (input, user, arsUnidadId) => {
         const anio = fechaDt.year;
         const mes = fechaDt.month;
 
+        const bolsasObjetivo =
+          modo === 'poner_cero' && !(input && input.bolsa)
+            ? BOLSAS
+            : [normalizeBolsa(input && input.bolsa)];
+
+        for (const bolsa of bolsasObjetivo) {
         let tipoMovimiento = 'devengo';
         let signo = 1;
         let cantidadDias = 0;
@@ -1389,8 +1464,9 @@ exports.persistirAjusteAgentesBulk = async (input, user, arsUnidadId) => {
               WHERE ars_unidad_id::text = $1::text
                 AND agente_id = $2
                 AND COALESCE(empleo_id::text, '__NULL__') = COALESCE($3::text, '__NULL__')
+                AND ${BOLSA_SQL} = $5
                 AND fecha <= $4::date`,
-            [arsUnidadId, agenteId, empleoId, fecha]
+            [arsUnidadId, agenteId, empleoId, fecha, bolsa]
           );
           const saldoActual = Number(saldoActualResult.rows[0]?.saldo || 0);
           if (!saldoActual) {
@@ -1428,17 +1504,18 @@ exports.persistirAjusteAgentesBulk = async (input, user, arsUnidadId) => {
             WHERE ars_unidad_id::text = $1::text
               AND agente_id = $2
               AND COALESCE(empleo_id::text, '__NULL__') = COALESCE($3::text, '__NULL__')
+              AND ${BOLSA_SQL} = $5
               AND fecha <= $4::date`,
-          [arsUnidadId, agenteId, empleoId, fecha]
+          [arsUnidadId, agenteId, empleoId, fecha, bolsa]
         );
         const saldoAntes = Number(saldoAnteriorResult.rows[0]?.saldo || 0);
         const saldoDespues = Number((saldoAntes + signo * cantidadDias).toFixed(2));
 
-        const sourceKey = `ajuste:${arsUnidadId}:${agenteId}:${fecha}:${randomUUID()}`;
         const metadata = {
           manual: true,
           ajuste: true,
           modo,
+          bolsa,
           observaciones: observaciones || null,
         };
 
@@ -1463,9 +1540,9 @@ exports.persistirAjusteAgentesBulk = async (input, user, arsUnidadId) => {
           cantidadDias,
           saldoAntes,
           saldoDespues,
-          sourceKey,
           JSON.stringify(metadata),
           userId,
+          bolsa,
         ];
         if (hasObservacionesColumn) {
           insertParams.push(observaciones || null);
@@ -1476,12 +1553,12 @@ exports.persistirAjusteAgentesBulk = async (input, user, arsUnidadId) => {
               (ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
                borrador_id, anio, mes, fecha, origen, tipo_movimiento,
                signo, cantidad_dias, saldo_antes, saldo_despues,
-               source_kind, source_key, metadata, usuario_id${observacionesColumnSql})
+               source_kind, metadata, usuario_id, bolsa${observacionesColumnSql})
            VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8::date,'manual',$9,$10,$11,$12,$13,
-               'manual',$14,$15::jsonb,$16${observacionesValueSql})
+               'manual',$14::jsonb,$15,$16${observacionesValueSql})
            RETURNING id, ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
                      anio, mes, fecha::text AS fecha, origen, tipo_movimiento,
-                     signo, cantidad_dias, saldo_antes, saldo_despues, source_key, created_at`,
+                     signo, cantidad_dias, saldo_antes, saldo_despues, bolsa, created_at`,
           insertParams
         );
 
@@ -1494,6 +1571,7 @@ exports.persistirAjusteAgentesBulk = async (input, user, arsUnidadId) => {
           anio,
           mes,
         });
+        }
       }
 
       return {
@@ -1589,20 +1667,21 @@ exports.importarMovimientosLedgerCsv = async (input, user, arsUnidadId) => {
         const mes = fechaDt.month;
 
         const empleoId = normalizeEmpleoId(agente.empleo_id || null);
+        const bolsa = normalizeBolsa(item.bolsa);
         const saldoResult = await client.query(
           `SELECT COALESCE(SUM(signo * cantidad_dias), 0)::numeric(12,2) AS saldo
              FROM asignaciones_ledger_movimientos
             WHERE ars_unidad_id::text = $1::text
               AND agente_id = $2
               AND COALESCE(empleo_id::text, '__NULL__') = COALESCE($3::text, '__NULL__')
+              AND ${BOLSA_SQL} = $5
               AND fecha <= $4::date`,
-          [arsUnidadId, Number(agente.id), empleoId, fecha]
+          [arsUnidadId, Number(agente.id), empleoId, fecha, bolsa]
         );
 
         const saldoAntes = Number(saldoResult.rows[0]?.saldo || 0);
         const saldoDespues = Number((saldoAntes + signo * cantidadDias).toFixed(2));
         const observaciones = String(item.observaciones || '').trim();
-        const sourceKey = `importacion:${arsUnidadId}:${agente.id}:${fecha}:${randomUUID()}`;
 
         const metadata = {
           importacion: true,
@@ -1644,9 +1723,9 @@ exports.importarMovimientosLedgerCsv = async (input, user, arsUnidadId) => {
           cantidadDias,
           saldoAntes,
           saldoDespues,
-          sourceKey,
           JSON.stringify(metadata),
           userId,
+          bolsa,
         ];
         if (hasObservacionesColumn) {
           insertParams.push(observaciones || null);
@@ -1657,12 +1736,12 @@ exports.importarMovimientosLedgerCsv = async (input, user, arsUnidadId) => {
               (ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
                borrador_id, anio, mes, fecha, origen, tipo_movimiento,
                signo, cantidad_dias, saldo_antes, saldo_despues,
-               source_kind, source_key, metadata, usuario_id${observacionesColumnSql})
+               source_kind, metadata, usuario_id, bolsa${observacionesColumnSql})
            VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8::date,'importacion',$9,$10,$11,$12,$13,
-               'importacion',$14,$15::jsonb,$16${observacionesValueSql})
+               'importacion',$14::jsonb,$15,$16${observacionesValueSql})
            RETURNING id, ars_unidad_id, agente_id, empleo_id, actividad_id, regla_id,
                      anio, mes, fecha::text AS fecha, origen, tipo_movimiento,
-                     signo, cantidad_dias, saldo_antes, saldo_despues, source_key, created_at`,
+                     signo, cantidad_dias, saldo_antes, saldo_despues, bolsa, created_at`,
           insertParams
         );
 
@@ -1969,6 +2048,13 @@ exports.getLedgerSaldosMensuales = async ({
             COALESCE(mx.total_devengado, 0)::numeric(12,2) AS total_devengado,
             COALESCE(mx.total_disfrutado, 0)::numeric(12,2) AS total_disfrutado,
             (COALESCE(mx.saldo_inicial, 0) + COALESCE(mx.total_devengado, 0) - COALESCE(mx.total_disfrutado, 0))::numeric(12,2) AS saldo_final,
+            COALESCE(mx.devengado_especial, 0)::numeric(12,2) AS devengado_especial,
+            COALESCE(mx.disfrutado_especial, 0)::numeric(12,2) AS disfrutado_especial,
+            COALESCE(mx.devengado_normal, 0)::numeric(12,2) AS devengado_normal,
+            COALESCE(mx.disfrutado_normal, 0)::numeric(12,2) AS disfrutado_normal,
+            COALESCE(mx.saldo_especial, 0)::numeric(12,2) AS saldo_especial,
+            COALESCE(mx.saldo_normal, 0)::numeric(12,2) AS saldo_normal,
+            (COALESCE(mx.saldo_especial, 0) + COALESCE(mx.saldo_normal, 0))::numeric(12,2) AS saldo_total,
             mx.actualizado_en
        FROM agentes ag
   LEFT OUTER JOIN LATERAL (
@@ -1977,6 +2063,12 @@ exports.getLedgerSaldosMensuales = async ({
              ${saldoInicialMovExpr} AS saldo_inicial,
              ${totalDevengadoMovExpr} AS total_devengado,
              ${totalDisfrutadoMovExpr} AS total_disfrutado,
+             SUM(CASE WHEN ${bolsaSql('m')} = 'especial' AND m.signo = 1 THEN m.cantidad_dias ELSE 0 END) AS devengado_especial,
+             SUM(CASE WHEN ${bolsaSql('m')} = 'especial' AND m.signo = -1 THEN m.cantidad_dias ELSE 0 END) AS disfrutado_especial,
+             SUM(CASE WHEN ${bolsaSql('m')} = 'normal' AND m.signo = 1 THEN m.cantidad_dias ELSE 0 END) AS devengado_normal,
+             SUM(CASE WHEN ${bolsaSql('m')} = 'normal' AND m.signo = -1 THEN m.cantidad_dias ELSE 0 END) AS disfrutado_normal,
+             SUM(CASE WHEN ${bolsaSql('m')} = 'especial' THEN m.signo * m.cantidad_dias ELSE 0 END) AS saldo_especial,
+             SUM(CASE WHEN ${bolsaSql('m')} = 'normal' THEN m.signo * m.cantidad_dias ELSE 0 END) AS saldo_normal,
              MAX(m.created_at) AS actualizado_en
         FROM asignaciones_ledger_movimientos m
        WHERE m.ars_unidad_id::text = $1::text
@@ -2077,17 +2169,18 @@ exports.getLedgerMovimientos = async ({
                m.signo,
                m.cantidad_dias,
                m.source_kind,
-               m.source_key,
                m.created_at,
                m.actividad_id,
                m.regla_id,
                m.metadata,
+               ${bolsaSql('m')} AS bolsa,
                ${hasObservacionesColumn ? 'm.observaciones,' : ''}
                COALESCE(
                  SUM(m.signo * m.cantidad_dias) OVER (
                    PARTITION BY m.ars_unidad_id::text,
                                 m.agente_id,
-                                COALESCE(m.empleo_id::text, '__NULL__')
+                                COALESCE(m.empleo_id::text, '__NULL__'),
+                                ${bolsaSql('m')}
                    ORDER BY m.fecha ASC, m.created_at ASC, m.id ASC
                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
                  ),
@@ -2117,12 +2210,12 @@ exports.getLedgerMovimientos = async ({
             (calc.saldo_despues_calc - (calc.signo * calc.cantidad_dias))::numeric(12,2) AS saldo_antes,
             calc.saldo_despues_calc::numeric(12,2) AS saldo_despues,
             calc.source_kind,
-            calc.source_key,
             calc.created_at,
             calc.actividad_id,
             a.actividad AS actividad_codigo,
             a.nombre AS actividad_nombre,
             calc.regla_id,
+            calc.bolsa,
             calc.borrador_id,
               calc.metadata,
               ${hasObservacionesColumn ? 'calc.observaciones' : "COALESCE(calc.metadata->>'observaciones', NULL)"} AS observaciones

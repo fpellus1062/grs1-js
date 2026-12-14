@@ -51,6 +51,11 @@ router.get(
   controller.getPernoctasDashboard
 );
 router.get(
+  '/stats/carga-anual',
+  authorize('asignaciones:leer'),
+  controller.getCargaAnualDashboard
+);
+router.get(
   '/cuadrante/:anio/:mes',
   authorize('asignaciones:leer'),
   validate(periodoParamsSchema, 'params'),
@@ -242,7 +247,7 @@ router.get(
 
 router.get(
   '/devengos/pendientes-resumen',
-  authorize('asignaciones:leer'),
+  authorize('asignaciones:leer', 'asignaciones-reglas:leer'),
   controller.getDevengosPendientesResumen
 );
 

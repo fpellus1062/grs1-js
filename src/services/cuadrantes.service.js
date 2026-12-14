@@ -517,6 +517,24 @@ exports.update = (id, data, arsUnidadId) => {
     }
 
     if (estructura) {
+      const estructuraCambia =
+        String(actual.fecha_inicio).slice(0, 10) !== estructura.fecha_inicio ||
+        String(actual.fecha_fin).slice(0, 10) !== estructura.fecha_fin ||
+        Number(actual.anio_referencia) !== estructura.anio_referencia ||
+        Number(actual.mes_referencia) !== estructura.mes_referencia;
+      if (estructuraCambia) {
+        const movimientos = await client.query(
+          `SELECT 1 FROM asignaciones_ledger_movimientos
+            WHERE ars_unidad_id::text = $1::text
+              AND metadata->>'cuadrante_id' = $2::text
+              AND metadata->>'origen' = 'regla_cuadrante'
+            LIMIT 1`,
+          [arsUnidadId, id]
+        );
+        if (movimientos.rows.length) {
+          throw new Error('No se pueden modificar las fechas de un cuadrante con movimientos de reglas');
+        }
+      }
       await client.query('SELECT pg_advisory_xact_lock($1)', [
         Number(arsUnidadId) || 0,
       ]);

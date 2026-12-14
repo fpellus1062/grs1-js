@@ -6,7 +6,53 @@
 </div>
 
 <div class="row g-4">
-
+    <div class="col-12 col-lg-12">
+        <div class="card shadow-sm border-0 rounded-4 h-100">
+            <div class="card-header bg-info bg-opacity-10 border-0 rounded-top-4 py-3">
+                <h5 class="mb-0 fw-bold text-info">
+                    <i class="bi bi-clipboard-data me-2"></i>
+                    Menú de Devengos
+                </h5>
+            </div>
+            <div class="card-body">
+                <p>
+                    Gestiona los devengos de los agentes:
+                </p>
+                <ul class="aa-checklist-list">
+                    <li><strong>Año</strong>: Tirador que nos permite ver el año de visualización de los devengos.</li>
+                    <li><strong>Refrescar</strong>: Botón para actualizar la información de los devengos.</li>
+                    <li><strong>Cálculo de Devengos: </strong>: Botón para calcular los devengos de los agentes
+                        pendientes.</li>
+                    <li>Al entrar en Ledger se consultan de nuevo los datos y se calculan los borradores pendientes
+                        cuando el usuario tiene permiso para consolidarlos. En caso contrario, se muestran los saldos
+                        disponibles con un aviso mientras queden pendientes.</li>
+                    <li><strong>Ajuste Manual de Saldo</strong>: Saldo inicial.</li>
+                    <ul>
+                        <li class="small"><strong>Fecha</strong>: Fecha del ajuste manual.</li>
+                        <li class="small"><strong>Tipo</strong>: Cantidad ajustada.</li>
+                        <li class="small"><strong>Bolsa</strong>: Almacén de dias devengados.
+                            <ul>
+                                <li class="small"><strong class="text-danger">Especial</strong> : Bolsa de días
+                                    Devengados / Disfrutados por
+                                    Descanso Semanal [DSC].
+                                </li>
+                                <li class="small"><strong class="text-danger">Normal</strong> : Bolsa de días Devengados
+                                    / Disfrutados por
+                                    Días Festivos.
+                                </li>
+                            </ul>
+                        </li>
+                        <li class="small"><strong>Días</strong>: Número de dias a ajustar.</li>
+                        <li class="small"><strong>Servicio</strong>: Elegimos el servicio al que se aplica el ajuste
+                            manual.</li>
+                        <li class="small"><strong>Observaciones</strong>: Comentarios o notas sobre el ajuste manual.
+                        </li>
+                    </ul>
+                    <li><strong>Poner a cero </strong>: Pone a cero el saldo de la <strong>bolsa</strong> seleccionada.
+                        Para los agentes marcados</li>
+            </div>
+        </div>
+    </div>
     <!-- Panel de Acumulados -->
     <div class="col-12 col-lg-6">
         <div class="card shadow-sm border-0 rounded-4 h-100">
@@ -26,11 +72,13 @@
                     <li><strong>TIP</strong>: Identificador del agente.</li>
                     <li><strong>Agente</strong>: Nombre completo.</li>
                     <li><strong>Empleo</strong>: Categoría profesional.</li>
-                    <li><strong>Inic.</strong>: Saldo inicial.</li>
-                    <li><strong>Dev.</strong>: Días devengados.</li>
-                    <li><strong>Dis.</strong>: Días disfrutados.</li>
-                    <li><strong>Final</strong>: Saldo final disponible.</li>
+                    <li><strong>Devengados y disfrutados especiales</strong>: Días de la bolsa especial.</li>
+                    <li><strong>Devengados y disfrutados normales</strong>: Días de la bolsa normal.</li>
+                    <li><strong>Saldo especial y saldo normal</strong>: Devengados menos disfrutados en cada bolsa.</li>
+                    <li><strong>Saldo total</strong>: Suma de los saldos especial y normal.</li>
                 </ul>
+                <p class="small">Los importes incluyen el histórico hasta el final del año seleccionado.
+                    Desplaza la tabla horizontalmente si no caben todas las columnas.</p>
             </div>
         </div>
     </div>
@@ -60,6 +108,7 @@
                     <li><strong>Días</strong>: Días aplicados.</li>
                     <li><strong>S. desp.</strong>: Saldo resultante.</li>
                     <li><strong>Servicio</strong>: Motivo (p. ej., “DA - Descanso Acumulado”).</li>
+                    <li><strong>Observaciones</strong>: Comentarios o notas adicionales sobre el movimiento.</li>
                 </ul>
 
                 <p class="mb-0">
@@ -81,7 +130,7 @@
             <div class="card-body">
                 <ul class="small">
                     <li>Selecciona un agente en <strong>Acumulados</strong> para ver sus movimientos.</li>
-                    <li>Comprueba el saldo final para verificar disponibilidad de días.</li>
+                    <li>Comprueba los saldos DSC y Otros para verificar disponibilidad de días.</li>
                     <li>Revisa los movimientos para confirmar fechas y tipos de disfrute.</li>
                     <li>Utiliza los iconos de Excel para exportar los datos.</li>
                 </ul>
@@ -96,14 +145,17 @@
                     <li><strong>TIP</strong>: TIP del Agente.</li>
                     <li><strong>Tipo</strong>: "Devengo" suma días; "Descanso" los resta, como en el ajuste manual.</li>
                     <li><strong>Días</strong>: Cantidad positiva; se redondea a dos decimales.</li>
+                    <li><strong>Bolsa</strong>: "Normal" o "Especial", según corresponda al día. Es opcional; si se
+                        omite, se asigna a Normal.</li>
                     <li><strong>Observaciones</strong>: Motivo del ajuste, opcional.</li>
                 </ul>
                 <p class="small">El CSV debe incluir cabecera y usar punto y coma o coma como separador.
                     Por ejemplo:</p>
-                <pre class="small">Fecha;TIP;Tipo;Dias;Observaciones
-2027-01-15;A14559I;Devengo;2;Ajuste inicial
-2027-01-20;B32399W;Descanso;1,5;Ajuste manual</pre>
-                <p class="small">Cada importación añade movimientos nuevos; importar el mismo fichero dos veces los duplica.</p>
+                <pre class="small">Fecha;TIP;Tipo;Dias;Bolsa;Observaciones
+2027-01-15;A14559I;Devengo;2;Normal;Ajuste inicial
+2027-01-20;B32399W;Descanso;1,5;Especial;Ajuste manual</pre>
+                <p class="small">Cada importación añade movimientos nuevos; importar el mismo fichero dos veces los
+                    duplica.</p>
                 <h6 class="fw-bold text-primary mt-3">Exportar:</h6>
                 <p class="mb-0">
                     Podemos exportar movimientos de devengo o disfrute a un fichero CSV, para análisis o respaldo.
@@ -126,7 +178,12 @@
                 </h5>
             </div>
             <div class="card-body">
-                <ul class="small mb-0">
+                <ul class="mb-0">
+                    <li>
+                        En el ajuste manual de devengos, <strong class="text-danger">prestar atención a la fecha es
+                            crucial</strong>, para
+                        determinar el saldo correcto de días a la fecha correspondiente.
+                    </li>
                     <li>
                         Un agente con saldo final <strong>positivo</strong> tiene días disponibles para disfrutar.
                     </li>

@@ -686,7 +686,7 @@
       }
 
       try {
-        let applyHotDevengo = function (agenteId, saldoValue) {
+        let applyHotDevengo = function (agenteId, saldoValue, porBolsa) {
           let agIdDevengo = Number(agenteId);
           let nuevoSaldo = Number(saldoValue);
           if (!Number.isFinite(agIdDevengo) || !Number.isFinite(nuevoSaldo))
@@ -698,6 +698,11 @@
           ) {
             app.asignacionesState.cuadranteData.saldosDevengo[agIdDevengo] =
               nuevoSaldo;
+            if (porBolsa && app.asignacionesState.cuadranteData.saldosDevengoPorBolsa) {
+              app.asignacionesState.cuadranteData.saldosDevengoPorBolsa[
+                agIdDevengo
+              ] = porBolsa;
+            }
           }
           if (
             app.asignacionesState.cuadrante &&
@@ -705,12 +710,22 @@
           ) {
             app.asignacionesState.cuadrante.saldosDevengo[agIdDevengo] =
               nuevoSaldo;
+            if (porBolsa && app.asignacionesState.cuadrante.saldosDevengoPorBolsa) {
+              app.asignacionesState.cuadrante.saldosDevengoPorBolsa[
+                agIdDevengo
+              ] = porBolsa;
+            }
           }
           if (_.tabulator) {
             let tRows = _.tabulator.getRows();
             for (let tRi = 0; tRi < tRows.length; tRi++) {
               if (Number(tRows[tRi].getData().agente_id) === agIdDevengo) {
-                tRows[tRi].update({ devengo: nuevoSaldo });
+                let upd = { devengo: nuevoSaldo };
+                if (porBolsa) {
+                  upd.devengo_especial = Number(porBolsa.especial || 0);
+                  upd.devengo_normal = Number(porBolsa.normal || 0);
+                }
+                tRows[tRi].update(upd);
                 break;
               }
             }
@@ -835,9 +850,11 @@
               if (devRes.ok) {
                 let devJson = await devRes.json();
                 let saldosDev = (devJson && devJson.saldosDevengo) || {};
+                let saldosDevBolsa =
+                  (devJson && devJson.saldosDevengoPorBolsa) || {};
                 let agId = Number(responseJson.asignacion.agente_id);
                 if (saldosDev[agId] != null) {
-                  applyHotDevengo(agId, saldosDev[agId]);
+                  applyHotDevengo(agId, saldosDev[agId], saldosDevBolsa[agId]);
                 }
               }
             }

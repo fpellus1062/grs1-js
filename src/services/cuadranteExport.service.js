@@ -13,6 +13,8 @@
 
 const ExcelJS = require('exceljs');
 const db = require('../config/db');
+const ApiError = require('../utils/ApiError');
+const { parseAsignacionesCsv } = require('../utils/asignacionesImportCsv');
 
 // ── helpers ──────────────────────────────────────────────────
 
@@ -761,6 +763,131 @@ async function construirExcel({ anio, mes, borrador_id, ars_unidad_id, fechas, t
 }
 
 // ── Export ────────────────────────────────────────────────────
+
+function csvIntercambioValor(value) {
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}'`;
+  return /[;"\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+exports.exportarCsvIntercambio = async (
+  res,
+  { anio, mes, borrador_id, cuadrante_id, ars_unidad_id }
+) => {
+  if (!borrador_id || !cuadrante_id) {
+    throw new ApiError(400, 'Seleccione un cuadrante y un borrador para exportar el CSV');
+  }
+  const { rows: cuadrantes } = await db.query(
+    `SELECT cp.id
+       FROM cuadrantes_planificacion cp
+       JOIN asignaciones_borradores b ON b.id = $1 AND b.ars_unidad_id = cp.ars_unidad_id
+        AND b.anio = cp.anio_referencia AND b.mes = cp.mes_referencia
+      WHERE cp.id = $2 AND cp.ars_unidad_id = $3
+        AND cp.anio_referencia = $4 AND cp.mes_referencia = $5`,
+    [borrador_id, cuadrante_id, ars_unidad_id, anio, mes]
+  );
+  if (!cuadrantes.length) {
+    throw new ApiError(400, 'El cuadrante y el borrador no corresponden al período o unidad seleccionados');
+  }
+
+  const { rows } = await db.query(
+    `SELECT ab.id, ab.agente_id, ab.fecha::text AS fecha, ab.turno_id, ag.tip,
+            bs.actividad_id, a.actividad, a.disponible
+       FROM asignaciones_borrador ab
+       LEFT JOIN agentes ag ON ag.id = ab.agente_id AND ag.ars_unidad_id = ab.ars_unidad_id
+       LEFT JOIN asignaciones_borrador_servicios bs
+         ON bs.asignacion_borrador_id = ab.id AND bs.ars_unidad_id = ab.ars_unidad_id
+       LEFT JOIN actividades a ON a.id_actividad = bs.actividad_id
+      WHERE ab.borrador_id = $1 AND ab.ars_unidad_id = $2
+        AND EXISTS (SELECT 1 FROM cuadrantes_planificacion_dias d
+                     WHERE d.cuadrante_id = $3 AND d.fecha = ab.fecha)
+      ORDER BY ag.tip, ab.fecha, ab.id, bs.actividad_id`,
+    [borrador_id, ars_unidad_id, cuadrante_id]
+  );
+  if (!rows.length) {
+    throw new ApiError(400, 'No hay asignaciones en los días del cuadrante seleccionado');
+  }
+
+  const asignaciones = new Map();
+  for (const row of rows) {
+    if (asignaciones.has(row.id)) {
+      throw new ApiError(400, `La asignación ${row.tip || row.id} del ${row.fecha} tiene varias actividades; el CSV solo admite una`);
+    }
+    const tip = String(row.tip || '').trim().toUpperCase();
+    const actividad = String(row.actividad || '').trim().toUpperCase();
+    if (!tip || !row.actividad_id || !actividad) {
+      throw new ApiError(400, `La asignación ${row.tip || row.id} del ${row.fecha} no tiene TIP o actividad válidos`);
+    }
+    const pernocta = Number(row.turno_id) === 99999;
+    if (!pernocta && String(row.disponible || '').trim().toLowerCase() === 'pernocta') {
+      throw new ApiError(400, `La asignación ${tip} del ${row.fecha} tiene una actividad de pernocta con un turno incompatible`);
+    }
+    asignaciones.set(row.id, { tip, agente_id: row.agente_id, fecha: row.fecha, actividad, pernocta });
+  }
+  const items = [...asignaciones.values()];
+  const tips = [...new Set(items.map((item) => item.tip))];
+  const codigos = [...new Set(items.map((item) => item.actividad))];
+  const { rows: agentes } = await db.query(
+    `SELECT id, UPPER(TRIM(tip)) AS tip FROM agentes
+      WHERE ars_unidad_id = $1 AND fecha_baja IS NULL
+        AND COALESCE(situacion_id, '') <> 'REBASE'
+        AND UPPER(TRIM(tip)) = ANY($2::text[])`,
+    [ars_unidad_id, tips]
+  );
+  const { rows: actividades } = await db.query(
+    `SELECT UPPER(TRIM(actividad)) AS codigo FROM actividades
+      WHERE UPPER(TRIM(actividad)) = ANY($1::text[])`,
+    [codigos]
+  );
+  const contar = (list, key) => {
+    const counts = new Map();
+    for (const row of list) counts.set(row[key], (counts.get(row[key]) || 0) + 1);
+    return counts;
+  };
+  const agentesPorTip = new Map();
+  for (const agente of agentes) {
+    if (!agentesPorTip.has(agente.tip)) agentesPorTip.set(agente.tip, []);
+    agentesPorTip.get(agente.tip).push(agente.id);
+  }
+  const actividadesPorCodigo = contar(actividades, 'codigo');
+  for (const item of items) {
+    const agentesCoincidentes = agentesPorTip.get(item.tip) || [];
+    if (agentesCoincidentes.length !== 1 || Number(agentesCoincidentes[0]) !== Number(item.agente_id)) {
+      throw new ApiError(400, `El TIP ${item.tip} no identifica un único agente activo de la unidad`);
+    }
+    if (actividadesPorCodigo.get(item.actividad) !== 1) {
+      throw new ApiError(400, `El código de actividad ${item.actividad} no es único`);
+    }
+  }
+  const turnosNecesarios = [...new Set(items.map((item) => item.pernocta ? 99999 : 1))];
+  const { rows: turnos } = await db.query(
+    'SELECT id_turno FROM turnos WHERE id_turno = ANY($1::int[]) AND baja_at IS NULL',
+    [turnosNecesarios]
+  );
+  if (turnosNecesarios.some((id) => !turnos.some((turno) => Number(turno.id_turno) === id))) {
+    throw new ApiError(400, 'El turno necesario para importar el CSV no está activo');
+  }
+
+  const lineas = items.map((item) => {
+    const [year, month, day] = String(item.fecha).split('-');
+    return [item.tip, `${day}/${month}/${year}`, item.actividad, item.pernocta ? 'Sí' : 'No']
+      .map(csvIntercambioValor).join(';');
+  });
+  const contenido = '\uFEFFTIP;fecha;actividad;pernocta\r\n' + lineas.join('\r\n') + '\r\n';
+  if (Buffer.byteLength(contenido, 'utf8') > 5 * 1024 * 1024) {
+    throw new ApiError(400, 'El CSV supera el límite de importación de 5 MB');
+  }
+  const parsed = parseAsignacionesCsv(Buffer.from(contenido, 'utf8'));
+  if (parsed.some((item, index) =>
+    item.tip !== items[index].tip || item.fecha !== items[index].fecha ||
+    item.actividad !== items[index].actividad || item.pernocta !== items[index].pernocta
+  )) {
+    throw new ApiError(400, 'Hay datos que no se pueden representar en el formato CSV de intercambio');
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="asignaciones_${anio}_${String(mes).padStart(2, '0')}_intercambio.csv"`);
+  res.send(contenido);
+};
 
 exports.exportarXlsx = async (
   res,

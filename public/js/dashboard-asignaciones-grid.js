@@ -10,8 +10,8 @@
     typeof utils.normalizeHexColor === 'function'
       ? utils.normalizeHexColor
       : function () {
-          return '';
-        };
+        return '';
+      };
   // @ts-ignore
   let qbe = window.GRS1TabulatorQbe || null;
   _.tabulatorReady = _.tabulatorReady === true;
@@ -20,11 +20,11 @@
   // Menu contextual para celdas de actividad/servicio
   document.addEventListener("click", () => {
     const menu =
-        document.getElementById("custom-context-menu");
+      document.getElementById("custom-context-menu");
     if (menu) {
-        menu.remove();
+      menu.remove();
     }
-});
+  });
   function asArray(value) {
     return Array.isArray(value) ? value : [];
   }
@@ -383,7 +383,7 @@
 
     app.asignacionesState._asigCellHistoryBatchRefreshRaf = requestAnimationFrame(function () {
       app.asignacionesState._asigCellHistoryBatchRefreshRaf = 0;
-      refreshHistoryAuditBatchView().catch(function () {});
+      refreshHistoryAuditBatchView().catch(function () { });
     });
   }
 
@@ -537,7 +537,8 @@
       peloton_codigo: '',
       requisitos_pct: '',
       orden_gc: '',
-      devengo: '',
+      devengo_especial: '',
+      devengo_normal: '',
     };
   }
 
@@ -657,6 +658,71 @@
     return String(left).indexOf(String(right)) !== -1;
   }
 
+  /**
+   * @param {string} title
+   * @param {string} field
+   * @param {string} bolsa
+   * @param {string} tooltipTitle
+   */
+  function makeDevengoColumn(title, field, bolsa, tooltipTitle) {
+    let getSaldos = function () {
+      return (
+        (app.asignacionesState.cuadranteData &&
+          app.asignacionesState.cuadranteData.saldosDevengoPorBolsa) ||
+        (app.asignacionesState.cuadrante &&
+          app.asignacionesState.cuadrante.saldosDevengoPorBolsa) ||
+        {}
+      );
+    };
+    let getVal = function (agenteId) {
+      let b = getSaldos()[agenteId];
+      let v = b && b[bolsa] != null ? Number(b[bolsa]) : 0;
+      return Number.isFinite(v) ? v : 0;
+    };
+    return {
+      title: title,
+      field: field,
+      headerTooltip: tooltipTitle,
+      frozen: true,
+      headerFilter: 'input',
+      headerFilterPlaceholder: 'Filtrar (>,>=,<,<=,=,!=)...',
+      headerFilterLiveFilter: false,
+      headerFilterFunc: function (headerValue, _rowValue, rowData) {
+        let expr = parseQbeExpression(headerValue);
+        if (!expr || !expr.value) return true;
+        return matchesNumberQbe(getVal(Number(rowData && rowData.agente_id)), expr);
+      },
+      minWidth: 70,
+      sorter: 'number',
+      tooltip: function (_e, cell) {
+        let d = cell.getRow().getData();
+        let b = getSaldos()[d.agente_id] || {};
+        let total = Number(d.devengo);
+        return (
+          (tooltipTitle ? tooltipTitle + ': ' : '') +
+          'Especial: ' +
+          Number(b.especial || 0) +
+          ' | Normal: ' +
+          Number(b.normal || 0) +
+          ' | Total: ' +
+          (Number.isFinite(total) ? total : 0)
+        );
+      },
+      formatter: function (cell) {
+        let d = cell.getRow().getData();
+        let entero = Math.round(getVal(d.agente_id));
+        let colorStyle = entero < 0 ? 'color:#dc3545;' : '';
+        return (
+          '<span class="fw-semibold" style="' +
+          colorStyle +
+          '">' +
+          entero.toLocaleString('es-ES', { maximumFractionDigits: 0 }) +
+          '</span>'
+        );
+      },
+    };
+  }
+
   function doesRowMatchAsigQbe(rowData, qbeFilters) {
     let filters = normalizeAsigColumnFilterState(qbeFilters);
     let textFields = ['tip', 'nombre', 'peloton_codigo'];
@@ -667,16 +733,20 @@
       if (!matchesTextQbe(rowData && rowData[key], expr)) return false;
     }
 
+    let match = true;
     let ordenExpr = parseQbeExpression(filters.orden_gc);
     if (!matchesNumberQbe(rowData && rowData.orden_gc, ordenExpr)) {
       // Fallback textual para no romper comportamiento antiguo cuando no sea numérico.
       if (!matchesTextQbe(rowData && rowData.orden_gc, ordenExpr)) return false;
     }
 
-    let devengoExpr = parseQbeExpression(filters.devengo);
-    if (!matchesNumberQbe(rowData && rowData.devengo, devengoExpr)) {
-      return false;
-    }
+    ['devengo_especial', 'devengo_normal'].forEach(function (key) {
+      let expr = parseQbeExpression(filters[key]);
+      if (!matchesNumberQbe(rowData && rowData[key], expr)) {
+        match = false;
+      }
+    });
+    if (!match) return false;
 
     let reqExpr = parseQbeExpression(filters.requisitos_pct);
     if (!matchesNumberQbe(rowData && rowData.requisitos_pct, reqExpr)) {
@@ -770,7 +840,8 @@
     let targets = [
       { field: 'peloton_codigo', title: 'Pelotón' },
       { field: 'requisitos_pct', title: '% Requisitos' },
-      { field: 'devengo', title: 'Devengo' },
+      { field: 'devengo_especial', title: '[DSC]' },
+      { field: 'devengo_normal', title: 'Festivos' },
     ];
 
     return targets.map(function (target) {
@@ -861,8 +932,8 @@
           let contiguous =
             i > 0 &&
             Date.parse(dayFields[i].slice(4) + 'T00:00:00Z') -
-              Date.parse(dayFields[i - 1].slice(4) + 'T00:00:00Z') ===
-              86400000;
+            Date.parse(dayFields[i - 1].slice(4) + 'T00:00:00Z') ===
+            86400000;
           if (!predicate(actividadIdsPorDia[i])) {
             run = 0;
             continue;
@@ -1056,18 +1127,18 @@
       let fecha = r.fecha
         ? String(r.fecha).slice(0, 10)
         : String(r.anio) +
-          '-' +
-          String(r.mes).padStart(2, '0') +
-          '-' +
-          String(r.dia).padStart(2, '0');
+        '-' +
+        String(r.mes).padStart(2, '0') +
+        '-' +
+        String(r.dia).padStart(2, '0');
       let servicios = serviciosByAsig.get(Number(r.id)) || [];
       let actividadIds = servicios.length
         ? servicios.map(function (s) {
-            return Number(s && s.id);
-          })
+          return Number(s && s.id);
+        })
         : (Array.isArray(r.actividad_ids) ? r.actividad_ids : []).map(function (id) {
-            return Number(id);
-          });
+          return Number(id);
+        });
 
       actividadIds = actividadIds.filter(function (id) {
         return Number.isInteger(id) && id > 0;
@@ -1117,10 +1188,10 @@
       let fecha = r.fecha
         ? String(r.fecha).slice(0, 10)
         : String(r.anio) +
-          '-' +
-          String(r.mes).padStart(2, '0') +
-          '-' +
-          String(r.dia).padStart(2, '0');
+        '-' +
+        String(r.mes).padStart(2, '0') +
+        '-' +
+        String(r.dia).padStart(2, '0');
       if (!dayKeys.has(fecha)) return;
       let turnoId = Number(r.turno_id);
       if (turnoId) usedTurnos.add(turnoId);
@@ -1165,7 +1236,7 @@
       let fecha = row.fecha ? String(row.fecha).slice(0, 10) : '';
       let agenteId = _.normalizeAgenteId(row.agente_id);
       if (agenteId && dayKeys.has(fecha) &&
-          Number(row.turno_id) === _.ASIG_TURNO_PERNOCTA_ID) {
+        Number(row.turno_id) === _.ASIG_TURNO_PERNOCTA_ID) {
         celdas.add(String(agenteId) + '|' + fecha);
       }
     });
@@ -1202,10 +1273,10 @@
       let fecha = r.fecha
         ? String(r.fecha).slice(0, 10)
         : String(r.anio) +
-          '-' +
-          String(r.mes).padStart(2, '0') +
-          '-' +
-          String(r.dia).padStart(2, '0');
+        '-' +
+        String(r.mes).padStart(2, '0') +
+        '-' +
+        String(r.dia).padStart(2, '0');
       if (!dayKeys.has(fecha)) return;
 
       let agenteId = String(r.agente_id || r.id_agente || '');
@@ -1333,7 +1404,7 @@
     el.innerHTML =
       renderSimpleCard('Agentes / Marcados', totalAgentes + ' / ' + agentesMarcados) +
       renderSimpleCard('Filtrados', agentesFiltrados) +
-      renderSimpleCard('C. Completo', safe(extra.agentesConCuadranteCompleto)) +
+      renderSimpleCard('Cuadrante Completo', safe(extra.agentesConCuadranteCompleto)) +
       serviciosCard +
       renderSimpleCard('Pernoctas', safe(extra.pernoctas)) +
       renderSimpleCard('Pelotones', safe(meta && meta.pelotones && meta.pelotones.length)) +
@@ -1430,7 +1501,7 @@
       });
       let arsLabel = arsEntry
         ? arsEntry.id_unidad +
-          (arsEntry.poblacion ? ' — ' + arsEntry.poblacion : '')
+        (arsEntry.poblacion ? ' — ' + arsEntry.poblacion : '')
         : arsId;
       container.innerHTML =
         '<div class="text-center text-muted py-5">' +
@@ -1512,11 +1583,11 @@
           ? ag.aptitudes
           : typeof ag.aptitudes === 'string'
             ? ag.aptitudes
-                .split(',')
-                .map(function (s) {
-                  return s.trim();
-                })
-                .filter(Boolean)
+              .split(',')
+              .map(function (s) {
+                return s.trim();
+              })
+              .filter(Boolean)
             : [],
         situacion: ag.situacion_nombre || ag.situacion || '',
         comentarios: ag.comentarios || '',
@@ -1550,11 +1621,11 @@
             ? r.aptitudes
             : typeof r.aptitudes === 'string'
               ? r.aptitudes
-                  .split(',')
-                  .map(function (s) {
-                    return s.trim();
-                  })
-                  .filter(Boolean)
+                .split(',')
+                .map(function (s) {
+                  return s.trim();
+                })
+                .filter(Boolean)
               : [],
           situacion: r.situacion_nombre || '',
           comentarios: r.comentarios || '',
@@ -1569,10 +1640,10 @@
       let key = r.fecha
         ? String(r.fecha).slice(0, 10)
         : String(r.anio) +
-          '-' +
-          String(r.mes).padStart(2, '0') +
-          '-' +
-          String(r.dia).padStart(2, '0');
+        '-' +
+        String(r.mes).padStart(2, '0') +
+        '-' +
+        String(r.dia).padStart(2, '0');
       if (!diasData[agenteId]) diasData[agenteId] = {};
       diasData[agenteId]['dia_' + key] = {
         asignacionId: Number(r.id),
@@ -1594,6 +1665,14 @@
         data && data.saldosDevengo && data.saldosDevengo[ag.agente_id] != null
           ? Number(data.saldosDevengo[ag.agente_id])
           : 0;
+      let devengoBolsa = function (bolsa) {
+        let b =
+          data && data.saldosDevengoPorBolsa
+            ? data.saldosDevengoPorBolsa[ag.agente_id]
+            : null;
+        let v = b && b[bolsa] != null ? Number(b[bolsa]) : 0;
+        return Number.isFinite(v) ? v : 0;
+      };
       let row = {
         agente_id: ag.agente_id,
         tip: ag.tip || '',
@@ -1611,6 +1690,8 @@
         requisitos_objetivo_total: ag.requisitos_objetivo_total,
         requisitos_detalle_pct: ag.requisitos_detalle_pct,
         devengo: Number.isFinite(devengoVal) ? devengoVal : 0,
+        devengo_especial: devengoBolsa('especial'),
+        devengo_normal: devengoBolsa('normal'),
         aptitudes: ag.aptitudes,
         comentarios: ag.comentarios,
       };
@@ -1872,7 +1953,7 @@
             extras +=
               '<span class="ms-1 text-primary asig-comentario-icon" data-agente-id="' +
               d.agente_id +
-              '" style="cursor:pointer;" title="Ver comentarios"><i class="bi bi-chat-dots-fill"></i></span>';
+              '" style="cursor:pointer;" title="' + d.comentarios + '"><i class="bi bi-chat-dots-fill"></i></span>';
           if (extras) html += '<div>' + extras + '</div>';
           html += '</div>';
           return html;
@@ -1932,11 +2013,11 @@
           let rowData = cell.getRow().getData() || {};
           let chips =
             utils &&
-            typeof utils.renderRequisitosBadgesHtml === 'function'
+              typeof utils.renderRequisitosBadgesHtml === 'function'
               ? utils.renderRequisitosBadgesHtml(
-                  rowData,
-                  app.escapeHtml
-                )
+                rowData,
+                app.escapeHtml
+              )
               : '';
           if (!chips) return '';
 
@@ -1947,51 +2028,8 @@
           );
         },
       },
-      {
-        title: 'Devengo',
-        field: 'devengo',
-        frozen: true,
-        headerFilter: 'input',
-        headerFilterPlaceholder: 'Filtrar (>,>=,<,<=,=,!=)...',
-        headerFilterLiveFilter: false,
-        headerFilterFunc: function (headerValue, _rowValue, rowData) {
-          let expr = parseQbeExpression(headerValue);
-          if (!expr || !expr.value) return true;
-
-          let saldos =
-            (app.asignacionesState.cuadranteData &&
-              app.asignacionesState.cuadranteData.saldosDevengo) ||
-            (app.asignacionesState.cuadrante &&
-              app.asignacionesState.cuadrante.saldosDevengo) ||
-            {};
-          let agenteId = Number(rowData && rowData.agente_id);
-          let val = saldos[agenteId] != null ? Number(saldos[agenteId]) : 0;
-          return matchesNumberQbe(val, expr);
-        },
-        minWidth: 70,
-        sorter: 'number',
-        formatter: function (cell) {
-          let d = cell.getRow().getData();
-          let saldos =
-            (app.asignacionesState.cuadranteData &&
-              app.asignacionesState.cuadranteData.saldosDevengo) ||
-            (app.asignacionesState.cuadrante &&
-              app.asignacionesState.cuadrante.saldosDevengo) ||
-            {};
-          let rawVal =
-            saldos[d.agente_id] != null ? Number(saldos[d.agente_id]) : 0;
-          let val = Number.isFinite(rawVal) ? rawVal : 0;
-          let entero = Math.round(val);
-          let colorStyle = entero < 0 ? 'color:#dc3545;' : '';
-          return (
-            '<span class="fw-semibold" style="' +
-            colorStyle +
-            '">' +
-            entero.toLocaleString('es-ES', { maximumFractionDigits: 0 }) +
-            '</span>'
-          );
-        },
-      },
+      makeDevengoColumn('[DSC]', 'devengo_especial', 'especial', 'Días Devengados Descanso Semanal'),
+      makeDevengoColumn('Festivos', 'devengo_normal', 'normal', 'Dias Devengados Festivos'),
     ];
 
     // ── Day columns ──
@@ -2084,9 +2122,9 @@
             String(val.observaciones).trim().length > 0
           ) {
             obsIconHtml =
-              '<span class="ms-1 text-primary asig-cell-comentario-icon" data-obs="' +
+              '<span class="ms-1 text-danger asig-cell-comentario-icon" data-obs="' +
               app.escapeHtml(val.observaciones) +
-              '" style="cursor:pointer;" title="Ver observación"><i class="bi bi-chat-dots-fill"></i></span>';
+              '" style="cursor:pointer;" title="' + app.escapeHtml(val.observaciones) + '"><i class="bi bi-chat-dots-fill"></i></span>';
           }
           let contentStyle =
             shouldShowHistory
@@ -2138,7 +2176,7 @@
       langs: _.TABULATOR_LANGS,
       layout: 'fitDataFill',
       height: 'calc(100vh - 320px)',
-      initialSort:[
+      initialSort: [
         { column: "escalafon", dir: "asc" }],
       virtualDom: true,
       selectableRows: false,
@@ -2245,7 +2283,8 @@
             let row = selectedCell.getRow && selectedCell.getRow();
             let col = selectedCell.getColumn && selectedCell.getColumn();
             let field = col && col.getField ? String(col.getField() || '') : '';
-            let rowKey = row && row.getPosition ? row.getPosition() : '';
+            let rowData = row && row.getData ? row.getData() : null;
+            let rowKey = rowData && rowData.agente_id;
             let key = String(rowKey) + '|' + field;
             if (seen.has(key)) return;
             seen.add(key);
@@ -2254,8 +2293,12 @@
         });
       });
 
-      if (!cells.length && fallbackCell && isDayCellSelectable(fallbackCell)) {
-        cells.push(fallbackCell);
+      if (fallbackCell && isDayCellSelectable(fallbackCell) &&
+        !cells.some(function (selectedCell) {
+          return selectedCell.getRow() === fallbackCell.getRow() &&
+            selectedCell.getColumn() === fallbackCell.getColumn();
+        })) {
+        return [fallbackCell];
       }
 
       return cells;
@@ -2263,10 +2306,13 @@
 
     function getCellSortKey(cell) {
       let rows = _.tabulator && typeof _.tabulator.getRows === 'function'
-        ? _.tabulator.getRows()
+        ? _.tabulator.getRows('active')
         : [];
       let cols = _.tabulator && typeof _.tabulator.getColumns === 'function'
-        ? _.tabulator.getColumns()
+        ? _.tabulator.getColumns().filter(function (col) {
+          return col.getField && String(col.getField() || '').indexOf('dia_') === 0 &&
+            (typeof col.isVisible !== 'function' || col.isVisible());
+        })
         : [];
       let rowIndex = rows.indexOf(cell.getRow());
       let colIndex = cols.indexOf(cell.getColumn());
@@ -2313,6 +2359,9 @@
 
       selected.forEach(function (selectedCell) {
         let k = getCellSortKey(selectedCell);
+        if (k.rowIndex < 0 || k.colIndex < 0) {
+          throw new Error('La selección contiene celdas que ya no están visibles.');
+        }
         minRow = Math.min(minRow, k.rowIndex);
         maxRow = Math.max(maxRow, k.rowIndex);
         minCol = Math.min(minCol, k.colIndex);
@@ -2323,7 +2372,7 @@
       for (let r = minRow; r <= maxRow; r++) {
         let rowArr = [];
         for (let c = minCol; c <= maxCol; c++) {
-          rowArr.push({ value: null });
+          rowArr.push(null);
         }
         matrix.push(rowArr);
       }
@@ -2341,8 +2390,11 @@
 
     function buildPasteTargets(anchorCell, matrix) {
       if (!anchorCell || !matrix || !matrix.length) return [];
-      let rows = _.tabulator.getRows();
-      let cols = _.tabulator.getColumns();
+      let rows = _.tabulator.getRows('active');
+      let cols = _.tabulator.getColumns().filter(function (col) {
+        return col.getField && String(col.getField() || '').indexOf('dia_') === 0 &&
+          (typeof col.isVisible !== 'function' || col.isVisible());
+      });
       let anchorRowIndex = rows.indexOf(anchorCell.getRow());
       let anchorColIndex = cols.indexOf(anchorCell.getColumn());
       if (anchorRowIndex < 0 || anchorColIndex < 0) return [];
@@ -2350,9 +2402,12 @@
       let targets = [];
       matrix.forEach(function (matrixRow, rOffset) {
         matrixRow.forEach(function (entry, cOffset) {
+          if (!entry) return;
           let targetRow = rows[anchorRowIndex + rOffset];
           let targetCol = cols[anchorColIndex + cOffset];
-          if (!targetRow || !targetCol || !targetCol.getField) return;
+          if (!targetRow || !targetCol || !targetCol.getField) {
+            throw new Error('El rango copiado no cabe en las filas y días visibles del destino.');
+          }
           let targetField = String(targetCol.getField() || '');
           if (targetField.indexOf('dia_') !== 0) return;
           let targetCell = targetRow.getCell(targetField);
@@ -2361,7 +2416,7 @@
           targets.push({
             cell: targetCell,
             field: targetField,
-            nextValue: cloneCellValue(entry ? entry.value : null),
+            nextValue: cloneCellValue(entry.value),
             previousValue: cloneCellValue(targetCell.getValue()),
           });
         });
@@ -2427,8 +2482,8 @@
         }
 
         let body = {
-          anio: anioSel,
-          mes: mesSel,
+          anio: Number(app.asignacionesState.anio),
+          mes: Number(app.asignacionesState.mes),
           borrador_id: borradorId,
           agente_id: Number(rowData.agente_id),
           dia: diaSel,
@@ -2472,42 +2527,24 @@
           throw new Error(message);
         }
 
-        if (
-          responseJson &&
-          responseJson.asignacion &&
-          typeof _.updateCell === 'function'
-        ) {
-          _.updateCell(responseJson.asignacion);
+        if (!responseJson || !responseJson.asignacion || typeof _.updateCell !== 'function') {
+          throw new Error('La respuesta del servidor no contiene la asignación guardada');
+        }
+        borradorId = borradorId || responseJson.asignacion.borrador_id;
+        _.updateCell(responseJson.asignacion);
+        if (typeof app.applyAsignacionesDevengosPendingState === 'function') {
+          app.applyAsignacionesDevengosPendingState(responseJson, borradorId);
         }
         upserted++;
       }
 
-      let deleted = 0;
-      if (deleteCells.length) {
-        let deletePayload = buildDeletePayloadFromCells(deleteCells);
-        if (deletePayload) {
-          let delRes = await fetch('/api/asignaciones/borrador', {
-            method: 'DELETE',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: 'Bearer ' + app.globalState.token,
-            },
-            body: JSON.stringify(deletePayload),
-          });
-          let delJson = await delRes.json();
-          if (!delRes.ok) {
-            let err = delJson || {};
-            throw new Error(err.message || 'Error al limpiar celdas vacías del pegado');
-          }
-          deleted = deleteCells.length;
-        }
-      }
+      let deleted = await deleteExactCells(deleteCells, borradorId);
 
       return { upserts: upserted, deletes: deleted };
     }
 
-    function buildDeletePayloadFromCells(cells) {
-      if (!Array.isArray(cells) || !cells.length) return null;
+    function buildDeletePayloadsFromCells(cells, borradorId) {
+      if (!Array.isArray(cells) || !cells.length) return [];
 
       let firstRowData = cells[0].getRow().getData() || {};
       let anioPayload = Number(
@@ -2525,35 +2562,78 @@
         throw new Error('No se pudo resolver año/mes del cuadrante');
       }
 
-      let agenteSet = new Set();
-      let fechasSet = new Set();
+      let porAgente = new Map();
 
       cells.forEach(function (selectedCell) {
         if (!isDayCellSelectable(selectedCell)) return;
         let rowData = selectedCell.getRow().getData() || {};
-        if (rowData.agente_id != null) agenteSet.add(Number(rowData.agente_id));
+        let agenteId = Number(rowData.agente_id);
         let field = selectedCell.getColumn().getField();
-        if (field && String(field).indexOf('dia_') === 0) {
-          fechasSet.add(String(field).slice(4));
+        if (!Number.isInteger(agenteId) || agenteId <= 0 ||
+          !field || String(field).indexOf('dia_') !== 0) {
+          throw new Error('No se pudo identificar una celda que se debe limpiar');
         }
+        if (!porAgente.has(agenteId)) porAgente.set(agenteId, { fechas: new Set(), cells: [] });
+        porAgente.get(agenteId).fechas.add(String(field).slice(4));
+        porAgente.get(agenteId).cells.push(selectedCell);
       });
 
-      let agenteIds = Array.from(agenteSet);
-      let fechas = Array.from(fechasSet);
-      let dias = fechas.map(function (fecha) {
-        return Number(String(fecha).slice(8, 10));
+      return Array.from(porAgente, function (entry) {
+        return {
+          cells: entry[1].cells,
+          payload: {
+            anio: anioPayload,
+            mes: mesPayload,
+            borrador_id: borradorId,
+            agente_ids: [entry[0]],
+            fechas: Array.from(entry[1].fechas),
+          },
+        };
       });
+    }
 
-      if (!agenteIds.length || !fechas.length) return null;
-
-      return {
-        anio: anioPayload,
-        mes: mesPayload,
-        borrador_id: _.getSelectedBorradorId(),
-        agente_ids: agenteIds,
-        dias: dias,
-        fechas: fechas,
-      };
+    async function deleteExactCells(cells, borradorId) {
+      let groups = buildDeletePayloadsFromCells(cells, borradorId);
+      let deleted = 0;
+      for (let group of groups) {
+        let res = await fetch('/api/asignaciones/borrador', {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + app.globalState.token,
+          },
+          body: JSON.stringify(group.payload),
+        });
+        let json = await res.json();
+        if (!res.ok || json.ok === false) {
+          throw new Error(json.message || 'Error al limpiar celdas');
+        }
+        let cuadrante = app.asignacionesState.cuadrante;
+        if (cuadrante && Array.isArray(cuadrante.borrador)) {
+          let deletedIds = new Set();
+          let fechas = new Set(group.payload.fechas);
+          cuadrante.borrador = cuadrante.borrador.filter(function (row) {
+            let match = Number(row.agente_id) === group.payload.agente_ids[0] &&
+              fechas.has(String(row.fecha).slice(0, 10));
+            if (match) deletedIds.add(Number(row.id));
+            return !match;
+          });
+          if (Array.isArray(cuadrante.borradorServicios)) {
+            cuadrante.borradorServicios = cuadrante.borradorServicios.filter(function (item) {
+              return !deletedIds.has(Number(item.asignacion_borrador_id));
+            });
+          }
+        }
+        group.cells.forEach(function (cell) { cell.setValue(null); });
+        if (Number(json.deleted) > 0 && typeof app.markAsignacionesDevengosPending === 'function') {
+          app.markAsignacionesDevengosPending(borradorId);
+        }
+        deleted += Number(json.deleted || 0);
+      }
+      if (groups.length && typeof _.refreshMetaResumenFromState === 'function') {
+        _.refreshMetaResumenFromState();
+      }
+      return deleted;
     }
 
     function createContextMenuItem(label) {
@@ -2637,8 +2717,8 @@
         .map(function (entry) {
           let bg =
             (actividadGrupoMaps &&
-            actividadGrupoMaps.actividadToColor &&
-            typeof actividadGrupoMaps.actividadToColor.get === 'function'
+              actividadGrupoMaps.actividadToColor &&
+              typeof actividadGrupoMaps.actividadToColor.get === 'function'
               ? actividadGrupoMaps.actividadToColor.get(Number(entry.actividad_id))
               : null) || '#6c757d';
           let fg = getTextColorForBackground(bg);
@@ -2761,14 +2841,14 @@
       badge.style.color = fg;
       badge.innerHTML =
         app.escapeHtml(shortLabel || String(entry.actividad_id || '')) + ' - ' + fmtShortDateTime(entry.fecha_cambio) +
-          
+
         ' <span style="margin-left:6px;padding:1px 6px;border-radius:10px;font-size:11px;line-height:1;background:' +
         '#ffffff' +
         ';color:' +
         '#111111' +
         ';border:1px solid rgba(0,0,0,.2)' +
         ';">' +
-        app.escapeHtml(String(entry.count || 1)) + 
+        app.escapeHtml(String(entry.count || 1)) +
         '</span>';
       let usuarioNombre = String(entry && entry.usuario_nombre ? entry.usuario_nombre : '').trim();
       badge.title = (usuarioNombre || 'usuario') + ' · ' + fmtShortDateTime(entry.fecha_cambio);
@@ -2908,38 +2988,44 @@
     function mostrarMenuCelda(e, cell) {
       // Evitar menú navegador
       e.preventDefault();
-  
+
       // Eliminar menú previo
       const oldMenu = document.getElementById("custom-context-menu");
-  
+
       if (oldMenu) {
-          oldMenu.remove();
+        oldMenu.remove();
       }
-  
+
       // Crear contenedor menú
       const menu = document.createElement("div");
-  
+
       menu.id = "custom-context-menu";
-  
+
       Object.assign(menu.style, {
-          position: "fixed",
-          top: `${e.clientY}px`,
-          left: `${e.clientX}px`,
-          background: "#fff",
-          border: "1px solid #ccc",
-          borderRadius: "6px",
-          boxShadow: "0 2px 10px rgba(0,0,0,0.2)",
-          padding: "5px 0",
-          zIndex: "99999",
-          minWidth: "100px",
-          fontFamily: "Arial",
-          fontSize: "14px"
+        position: "fixed",
+        top: `${e.clientY}px`,
+        left: `${e.clientX}px`,
+        background: "#fff",
+        border: "1px solid #ccc",
+        borderRadius: "6px",
+        boxShadow: "0 2px 10px rgba(0,0,0,0.2)",
+        padding: "5px 0",
+        zIndex: "99999",
+        minWidth: "100px",
+        fontFamily: "Arial",
+        fontSize: "14px"
       });
-  
+
       const copiar = createContextMenuItem('<i class="bi bi-clipboard me-1"></i>Copiar');
       copiar.addEventListener('click', async function (ev) {
         ev.stopPropagation();
-        let copiedMatrix = captureSelectedCellsToClipboard(cell);
+        let copiedMatrix;
+        try {
+          copiedMatrix = captureSelectedCellsToClipboard(cell);
+        } catch (error) {
+          _.showAlert(error.message, 'danger');
+          return;
+        }
         if (!copiedMatrix || !copiedMatrix.length) {
           _.showAlert('No hay celdas seleccionadas para copiar', 'warning');
           return;
@@ -2971,29 +3057,32 @@
           return;
         }
 
-        let targets = buildPasteTargets(cell, asigClipboardMatrix);
+        let targets;
+        try {
+          targets = buildPasteTargets(cell, asigClipboardMatrix);
+        } catch (error) {
+          _.showAlert(error.message, 'warning');
+          return;
+        }
         if (!targets.length) {
           _.showAlert('No se pudieron pegar celdas en el rango destino', 'warning');
           return;
         }
 
-        // Aplicación optimista en UI antes de persistir.
-        targets.forEach(function (target) {
-          target.cell.setValue(cloneCellValue(target.nextValue));
-        });
-
+        menu.remove();
         try {
           let result = await persistPastedTargets(targets);
           _.showAlert(
             'Pegado persistido (' +
-              result.upserts +
-              ' guardadas, ' +
-              result.deletes +
-              ' limpiadas)',
+            result.upserts +
+            ' guardadas, ' +
+            result.deletes +
+            ' limpiadas)',
             'success'
           );
         } catch (err) {
-          _.showAlert(err.message || 'Error al persistir el pegado. Recargando cuadrante...', 'danger');
+          _.showAlert((err.message || 'Error al persistir el pegado') +
+            '. Algunas celdas podrían haberse guardado; se recargará el cuadrante.', 'danger');
           if (typeof app.loadAsignacionesCuadrante === 'function') {
             await app.loadAsignacionesCuadrante();
           }
@@ -3007,40 +3096,29 @@
       limpiar.addEventListener('click', async function (ev) {
         ev.stopPropagation();
         let selectedCells = getSelectedDayCells(cell);
-        let payload = null;
+        let payloads;
         try {
-          payload = buildDeletePayloadFromCells(selectedCells);
+          payloads = buildDeletePayloadsFromCells(selectedCells, _.getSelectedBorradorId());
         } catch (err) {
           _.showAlert(err.message, 'danger');
           return;
         }
 
-        if (!payload) {
+        if (!payloads.length) {
           _.showAlert('No hay nada que limpiar en la selección', 'warning');
           return;
         }
 
+        menu.remove();
         try {
-          let res = await fetch('/api/asignaciones/borrador', {
-            method: 'DELETE',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: 'Bearer ' + app.globalState.token,
-            },
-            body: JSON.stringify(payload),
-          });
-          let responseJson = await res.json();
-          if (!res.ok) {
-            let err = responseJson || {};
-            throw new Error(err.message || 'Error al eliminar celdas del borrador');
-          }
-
-          selectedCells.forEach(function (selectedCell) {
-            selectedCell.setValue(null);
-          });
-          _.showAlert('Limpieza aplicada en ' + selectedCells.length + ' celda(s)', 'success');
+          let deleted = await deleteExactCells(selectedCells, _.getSelectedBorradorId());
+          _.showAlert('Limpieza aplicada en ' + deleted + ' celda(s)', 'success');
         } catch (err) {
-          _.showAlert(err.message, 'danger');
+          _.showAlert((err.message || 'Error al limpiar celdas') +
+            '. Algunas celdas podrían haberse limpiado; se recargará el cuadrante.', 'danger');
+          if (typeof app.loadAsignacionesCuadrante === 'function') {
+            await app.loadAsignacionesCuadrante();
+          }
         }
         menu.remove();
       });
@@ -3119,11 +3197,11 @@
 
       // Añadir al DOM
       document.body.appendChild(menu);
-  
+
       // ==========================================
       // CERRAR AL HACER CLICK FUERA
       // ==========================================
-  
+
       document.addEventListener(
         'click',
         function closeMenu() {
@@ -3135,7 +3213,7 @@
         },
         true
       );
-  }
+    }
     // @ts-ignore
     _.tabulator.on('dataFiltered', function (filters, rows) {
       if (tableInstance !== _.tabulator) return;
@@ -3155,7 +3233,7 @@
       _.pendingAdvancedFilters = false;
       syncHeaderSelectAllActiveCheckbox();
       if (isAsigCellHistoryModeEnabled()) {
-        refreshHistoryAuditBatchView().catch(function () {});
+        refreshHistoryAuditBatchView().catch(function () { });
       }
       if (typeof _.applyAsigAdvancedFilters === 'function') {
         _.applyAsigAdvancedFilters();
@@ -3213,7 +3291,7 @@
           // @ts-ignore
           e.target && e.target.closest
             ? // @ts-ignore
-              e.target.closest('.asig-cell-comentario-icon')
+            e.target.closest('.asig-cell-comentario-icon')
             : null;
         if (obsIcon) {
           e.stopPropagation();
@@ -3225,7 +3303,7 @@
             modal.id = 'asigCellComentarioModal';
             modal.innerHTML =
               '<div class="modal fade" tabindex="-1"><div class="modal-dialog"><div class="modal-content">' +
-              '<div class="modal-header"><h5 class="modal-title">Observación de la asignación</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>' +
+              '<div class="modal-header"><h5 class="modal-title">Observación del Servicio</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>' +
               '<div class="modal-body"><div id="asigCellComentarioModalBody"></div></div>' +
               '<div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button></div></div></div></div>';
             document.body.appendChild(modal);
@@ -3241,7 +3319,7 @@
           // @ts-ignore
           e.target && e.target.closest
             ? // @ts-ignore
-              e.target.closest('.asig-comentario-icon')
+            e.target.closest('.asig-comentario-icon')
             : null;
         if (comentarioIcon) {
           e.stopPropagation();

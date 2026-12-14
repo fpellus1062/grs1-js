@@ -24,7 +24,8 @@
 
                 <ul class="small">
                     <li>Listado de agentes con empleo, aptitudes y estado.</li>
-                    <li>Columnas con pelotón, certificados y días de devengo.</li>
+                    <li>Columnas con pelotón, certificados y días de devengo, separados en bolsa especial (Dev. Esp.) y
+                        normal (Dev. Norm.). El total aparece al pasar el ratón.</li>
                     <li>Vista del mes SIGO con días del cuadrante y festivos destacados.</li>
                 </ul>
             </div>
@@ -67,8 +68,9 @@
                         múltiples celdas.</li>
                     <li>Pulsa el botón derecho del ratón sobre las celdas seleccionadas y elige la opción de copiar.
                     </li>
-                    <li>Pulsa el botón izdo. del ratón sobre la celda superior izquierda del rango de destino y elige la
-                        opción de pegar desde el menú contextual.</li>
+                    <li>Pulsa el botón derecho sobre la celda superior izquierda del destino y elige pegar. El rango
+                        debe caber en las filas filtradas y los días visibles.</li>
+
                 </ol>
             </div>
         </div>
@@ -93,20 +95,87 @@
                 <ul class="small">
                     <li><strong>Selector del Cuadrante:</strong> Muestra todos los cuadrantes activos.</li>
                     <li><strong>Selector del Borrador:</strong> Todas las versiones del cuadrante.</li>
+                    <li>Los cambios de servicios se reflejan en los saldos normal y especial al consolidar el borrador.
+                        El proceso automático puede tardar varios minutos.</li>
                     <li><strong>Información y Estado:</strong> Pte Validación o Alineado con Definitivo.</li>
                     <li><strong>Comentarios, Añadir y Eliminar Borrador:</strong>
                         <strong class="text-danger">Debe estar vacío de servicios.</strong>
                     </li>
+                    <li><strong>Asignación Masiva:</strong> Servicios a múltiples agentes simultáneamente.</li>
+                    <li><strong>Eliminar / Copiar Cuadrante:</strong> Gestión de cuadrantes existentes.</li>
+                    <li>
+                        <strong>Historial de cambios del cuadrante:</strong>
+                        Mediante un PopUp, podemos comunicar los cambios efectuados en el
+                        cuadrante para su actualización en el SIGO.
+                        Los cambios <strong>ya comunicados</strong> no se volverán a mostrar
+                        automáticamente.
+
+                        <ul class="aa-checklist-panel">
+                            <li>
+                                <strong>Marcado:</strong>
+                                Permite marcar todos los agentes cuando se comunican cambios
+                                masivos. También es posible marcar agentes individualmente.
+                            </li>
+
+                            <li>
+                                <strong>PopUp de cambios:</strong>
+                                Muestra inmediatamente los cambios realizados en el cuadrante.
+
+                                <ul>
+                                    <li>
+                                        <strong>Acción:</strong>
+                                        Lista de acciones sobre el cuadrante. Por defecto,
+                                        aparecen marcadas las opciones «Cambios» y
+                                        «Cambios masivos». Se pueden seleccionar otras
+                                        acciones según sea necesario.
+                                    </li>
+                                </ul>
+                            </li>
+
+                            <li>
+                                <strong>Fecha del cuadrante:</strong>
+                                Lista de las fechas del cuadrante que han sido modificadas.
+                            </li>
+
+                            <li>
+                                <strong>Fecha del cambio:</strong>
+                                Lista de las fechas naturales en las que se realizaron
+                                los cambios.
+                            </li>
+
+                            <li>
+                                <strong>Usuario:</strong>
+                                Lista de los usuarios que realizaron los cambios.
+                            </li>
+
+                            <li>
+                                <strong>Repetir comunicados:</strong>
+                                Esta opción permite volver a comunicar los cambios de servicio
+                                que ya se habían comunicado anteriormente.
+                            </li>
+                        </ul>
+                    </li>
+                    <li><strong>Vista del Cuadrante:</strong> Normal y con historico de cambios.</li>
                     <li><strong>Exportar a Excel o PDF:</strong> Exportación completa del cuadrante. El Excel
                         incluye el nombre del cuadrante, la fecha y el usuario de exportación, filtros en todas
                         las columnas y una hoja con el inventario de actividades. Para limpiar los filtros,
                         usa <strong>Datos &gt; Borrar</strong> en Excel.</li>
-                    <li><strong>Asignación Masiva:</strong> Servicios a múltiples agentes simultáneamente.</li>
-                    <li><strong>Eliminar / Copiar Cuadrante:</strong> Gestión de cuadrantes existentes.</li>
-                    <li><strong>Historial de Cambios:</strong> Registro de modificaciones.</li>
-                    <li><strong>Vista del Cuadrante:</strong> Normal y con historico de cambios</li>
+                    <li><strong>CSV de intercambio:</strong> Exporta las asignaciones del borrador y los días del
+                        cuadrante seleccionado, sin aplicar los filtros de la tabla. El fichero UTF-8 contiene
+                        TIP;fecha;actividad;pernocta, con fecha DD/MM/AAAA, y puede importarse desde Carga de
+                        Servicios. Incluye una actividad por agente y fecha; no contiene observaciones ni otros
+                        datos del turno. Si hay registros incompatibles se informa del problema sin generar el fichero.</li>
+                    <li><strong>Carga de Servicios:</strong> Mediante la importación de un fichero CSV, podemos importar
+                        servicios al cuadrante.
+                        Esta acción permite actualizar el cuadrante con nuevos servicios de manera masiva, facilitando
+                        los cambios cuando estamos de guardia. La barra muestra los registros procesados; los cambios
+                        solo se guardan al finalizar correctamente toda la importación. El modal permanece abierto
+                        mientras se procesa el fichero.</li>
                     <li><strong>Cálculo de Devengo:</strong> Recalcula los días devengados y actualiza el grid.</li>
-                    <li><strong>Validar y Refrescar:</strong> Comprueba asignaciones y actualiza la vista.</li>
+                    <li><strong>Validar:</strong> Valida el cuadrante, dando de alta un cuadrante definitivo y haciéndo
+                        canónico el borrador actual.</li>
+                    <li><strong>Refrescar:</strong> Refresca la vista del cuadrante, actualizando los datos mostrados y
+                        alineando con el estado actual.</li>
                 </ul>
 
             </div>
@@ -130,10 +199,17 @@
                 </a>
 
                 <ul class="small">
-                    <li><strong>Filtro general:</strong> Busca por nombre, pelotón o estado.</li>
-                    <li><strong>Limpiar filtros:</strong> Restaura la vista completa.</li>
-                    <li><strong>Filtro de Actividades:</strong> Actividades específicas, vacías o combinadas.</li>
-                    <li><strong>Fechas continuas:</strong> Campo numérico. Con 0 no se exigen días consecutivos. Con un número N, una misma actividad seleccionada debe aparecer al menos N días seguidos dentro del rango. «Con Actividad» y «Sin Actividad» también se comprueban en rachas de N días consecutivos. Sin fechas indicadas se usa todo el cuadrante.</li>
+                    <li><strong>Filtro general:</strong> Busca por nombre, pelotón o estado en todo el grid del
+                        cuadrante; pulsa Intro para aplicar la búsqueda.</li>
+                    <li><strong>Limpiar filtros:</strong> Limpia todos los filtros aplicados y restaura la vista
+                        completa.</li>
+                    <li><strong>Filtro de Actividades:</strong> Actividades específicas, vacías o combinadas.
+                        El intervalo propone las fechas de inicio y fin del cuadrante; se puede modificar.
+                        Al cambiar de cuadrante o limpiar los filtros se recupera el intervalo completo.</li>
+                    <li><strong>Fechas continuas:</strong> Campo numérico. Con 0 no se exigen días consecutivos. Con un
+                        número N, una misma actividad seleccionada debe aparecer al menos N días seguidos dentro del
+                        rango. «Con Actividad» y «Sin Actividad» también se comprueban en rachas de N días consecutivos.
+                        Sin fechas indicadas se usa todo el cuadrante.</li>
                     <li><strong>Filtro por Pelotón, Empleo o Aptitud:</strong> Ideal para asignación masiva.</li>
                 </ul>
 
@@ -330,13 +406,13 @@
                         </div>
                     </div>
 
-                    <li><strong>Cálculo de Devengo:</strong> Se actualiza automáticamente en background y también puede
+                    <li><strong>Cálculo de Devengo:</strong> Se actualiza automáticamente en background cada 5 minutosy
+                        también puede
                         recalcularse manualmente.</li>
 
-                    <li><strong>Historial de Cambios:</strong> Los ya impresos no vuelven a mostrarse automáticamente.
-                    </li>
-                </ul>
 
+
+                </ul>
             </div>
         </div>
     </div>

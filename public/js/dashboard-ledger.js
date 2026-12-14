@@ -10,9 +10,12 @@
     activeRowEl: null,
     lastCellMouseDown: null,
     saldosTabulator: null,
+    saldosReady: null,
     movimientosTabulator: null,
     movReqSeq: 0,
     saldosReqSeq: 0,
+    refreshSeq: 0,
+    saldosArsId: null,
     ajusteSelected: new Set(),
     ajusteActividades: [],
   };
@@ -47,26 +50,26 @@
     typeof utils.esc === 'function'
       ? utils.esc
       : function (v) {
-          return app.escapeHtml(v == null ? '' : String(v));
-        };
+        return app.escapeHtml(v == null ? '' : String(v));
+      };
 
   let normalizeHexColor =
     typeof utils.normalizeHexColor === 'function'
       ? utils.normalizeHexColor
       : function (color) {
-          return typeof app.normalizeHexColor === 'function'
-            ? app.normalizeHexColor(color, '')
-            : '';
-        };
+        return typeof app.normalizeHexColor === 'function'
+          ? app.normalizeHexColor(color, '')
+          : '';
+      };
 
   let contrastColor =
     typeof utils.getTextColorForHexBackground === 'function'
       ? utils.getTextColorForHexBackground
       : function (hex) {
-          return typeof app._contrastColor === 'function'
-            ? app._contrastColor(hex)
-            : '#212529';
-        };
+        return typeof app._contrastColor === 'function'
+          ? app._contrastColor(hex)
+          : '#212529';
+      };
 
   function showAlert(message, type) {
     let el = document.getElementById('ledgerAlert');
@@ -95,6 +98,19 @@
   function fmtDays(v) {
     let n = Number(v || 0);
     return Number.isFinite(n) ? n.toFixed(0) : '0';
+  }
+
+  function formatSaldoBolsa(cell) {
+    let val = Number(cell.getValue() || 0);
+    let css = val < 0 ? 'text-danger fw-semibold' : 'text-success fw-semibold';
+    return '<span class="' + css + '">' +
+      val.toLocaleString('es-ES', { maximumFractionDigits: 2 }) + '</span>';
+  }
+
+  function formatDisfrutadoBolsa(cell) {
+    let val = Number(cell.getValue() || 0);
+    let formatted = val.toLocaleString('es-ES', { maximumFractionDigits: 2 });
+    return val > 0 ? '<span class="text-danger">' + formatted + '</span>' : formatted;
   }
 
   function fullName(row) {
@@ -185,8 +201,8 @@
     }
     throw new Error(
       'Línea ' +
-        lineNumber +
-        ': fecha inválida. Usa YYYY-MM-DD, DD/MM/YYYY o DD/MM/YY'
+      lineNumber +
+      ': fecha inválida. Usa YYYY-MM-DD, DD/MM/YYYY o DD/MM/YY'
     );
   }
 
@@ -225,6 +241,7 @@
     let tipIdx = headers.indexOf('tip');
     let tipoIdx = headers.indexOf('tipo');
     let diasIdx = headers.indexOf('dias');
+    let bolsaIdx = headers.indexOf('bolsa');
     let obsIdx = headers.indexOf('observaciones');
     if (obsIdx < 0) obsIdx = headers.indexOf('observacion');
 
@@ -246,19 +263,25 @@
       }
       let dias = parseImportDias(row[diasIdx], lineNumber);
       let observaciones = obsIdx >= 0 ? String(row[obsIdx] || '').trim() : '';
+      let bolsa = bolsaIdx >= 0 ? String(row[bolsaIdx] || '').trim().toLowerCase() : '';
 
       if (!tip) {
         throw new Error('Línea ' + lineNumber + ': TIP vacío');
       }
+      if (bolsaIdx >= 0 && bolsa !== 'normal' && bolsa !== 'especial') {
+        throw new Error('Línea ' + lineNumber + ': Bolsa debe ser Normal o Especial');
+      }
 
-      items.push({
+      let item = {
         line: lineNumber,
         fecha: fecha,
         tip: tip,
         tipo_movimiento: tipo,
         dias: dias,
         observaciones: observaciones,
-      });
+      };
+      if (bolsaIdx >= 0) item.bolsa = bolsa;
+      items.push(item);
     }
 
     if (!items.length) {
@@ -550,7 +573,7 @@
       try {
         let res = await fetch(
           '/api/asignaciones-reglas/ledger-ultima-fecha?agente_ids=' +
-            encodeURIComponent(Array.from(st.ajusteSelected).join(',')),
+          encodeURIComponent(Array.from(st.ajusteSelected).join(',')),
           { headers: getHeaders(false), cache: 'no-store' }
         );
         if (res.ok) {
@@ -605,6 +628,11 @@
       ? actividadIdRaw
       : null;
 
+    let bolsa = String((getSelectElement('ledgerAjusteBolsa') || { value: 'normal' }).value || 'normal').trim().toLowerCase();
+    if (bolsa !== 'normal' && bolsa !== 'especial' && !(esCero && bolsa === 'ambas')) {
+      throw new Error('La bolsa "ambas" solo es válida para poner a cero.');
+    }
+
     let payload = {
       agente_ids: Array.from(st.ajusteSelected),
       fecha: fecha,
@@ -612,6 +640,7 @@
       observaciones: observaciones,
       actividad_id: actividadId,
     };
+    if (bolsa !== 'ambas') payload.bolsa = bolsa;
 
     if (!esCero) {
       payload.tipo_movimiento = tipo;
@@ -629,7 +658,7 @@
     let json = await res.json();
     setAjusteStatus(
       (json && json.message) ||
-        ('Ajuste aplicado a ' + String((json && json.count) || 0) + ' agente(s).'),
+      ('Ajuste aplicado a ' + String((json && json.count) || 0) + ' agente(s).'),
       'success'
     );
 
@@ -650,7 +679,14 @@
     let pill = document.getElementById('ledgerPendientesPill');
     if (!btn) return;
 
-    let count = Number(pendingCount || 0);
+    if (pendingCount == null) {
+      btn.disabled = true;
+      btn.title = 'No se ha podido comprobar si hay devengos pendientes';
+      if (pill) pill.classList.add('d-none');
+      return;
+    }
+
+    let count = Number(pendingCount);
     let canConsolidar = hasConsolidarPermission();
 
     if (pill) {
@@ -660,6 +696,7 @@
 
     if (!canConsolidar) {
       btn.disabled = true;
+      btn.title = 'No tienes permiso para consolidar devengos';
       return;
     }
 
@@ -671,27 +708,85 @@
   }
 
   async function refreshPendientesResumen() {
-    let btn = document.getElementById('ledgerConsolidarPendientes');
-    if (!btn) return;
-
-    if (!hasConsolidarPermission()) {
-      updateConsolidarButtonState(0);
-      return;
+    let res = await fetch('/api/asignaciones/devengos/pendientes-resumen', {
+      headers: getHeaders(false),
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(await parseApiError(res));
+    let payload = await res.json();
+    let count = payload && payload.total_borradores_pendientes;
+    if (!Number.isInteger(count) || count < 0) {
+      throw new Error('Respuesta inválida al consultar los devengos pendientes');
     }
+    return count;
+  }
+
+  function setPendientesWarning(message) {
+    let warning = document.getElementById('ledgerPendientesWarning');
+    if (!warning) return;
+    warning.textContent = message || '';
+    warning.classList.toggle('d-none', !message);
+  }
+
+  function setSaldosEmptyMessage(message) {
+    let empty = document.getElementById('ledgerSaldosEmptyMsg');
+    let text = empty && empty.querySelector('span');
+    if (text) text.textContent = message;
+  }
+
+  app.refreshLedger = async function refreshLedger() {
+    let seq = ++st.refreshSeq;
+    ++st.saldosReqSeq;
+    ++st.movReqSeq;
+    let arsId = app.globalState && app.globalState.activeArsId;
+    if (st.saldosArsId !== arsId) {
+      st.saldosArsId = arsId;
+      st.ajusteSelected.clear();
+      clearMovimientos();
+      setAjusteSelectionSummary();
+      syncAjusteButtons();
+    }
+    setPendientesWarning('');
+    updateConsolidarButtonState(null);
+    setSaldosEmptyMessage('Actualizando devengos y saldos…');
+    showSaldosPanel(false);
+    showMovimientosPanel(false);
+    let hint = document.getElementById('ledgerSaldosHint');
+    if (hint) hint.textContent = 'Actualizando…';
 
     try {
-      let res = await fetch('/api/asignaciones/devengos/pendientes-resumen', {
-        headers: getHeaders(false),
-        cache: 'no-store',
-      });
-      if (!res.ok) throw new Error(await parseApiError(res));
-      let payload = await res.json();
-      updateConsolidarButtonState(payload.total_borradores_pendientes || 0);
+      let count = await refreshPendientesResumen();
+      if (seq !== st.refreshSeq) return;
+      if (count > 0 && hasConsolidarPermission()) {
+        if (hint) hint.textContent = 'Recalculando devengos pendientes…';
+        let res = await fetch('/api/asignaciones/devengos/consolidar-pendientes', {
+          method: 'POST',
+          headers: getHeaders(true),
+          body: JSON.stringify({}),
+          cache: 'no-store',
+        });
+        if (!res.ok) throw new Error(await parseApiError(res, 'Error al recalcular devengos'));
+        if (seq !== st.refreshSeq) return;
+        count = await refreshPendientesResumen();
+        if (seq !== st.refreshSeq) return;
+      }
+      updateConsolidarButtonState(count);
+      if (count > 0) {
+        setPendientesWarning(
+          'Hay ' + count + ' borrador(es) con devengos pendientes. Los saldos mostrados pueden no estar actualizados.'
+        );
+      }
     } catch (err) {
-      updateConsolidarButtonState(0);
-      console.error('[Ledger pendientes resumen]', err.message);
+      if (seq !== st.refreshSeq) return;
+      console.error('[Ledger actualizar devengos]', err.message);
+      setPendientesWarning(
+        'No se han podido actualizar o comprobar los devengos: ' + err.message +
+        '. Los saldos mostrados pueden no estar actualizados.'
+      );
     }
-  }
+
+    if (seq === st.refreshSeq) await loadSaldos();
+  };
 
   // ── Panel 1: Acumulados (saldos de todos los agentes) ─────────────────────
 
@@ -741,7 +836,7 @@
         {
           title: 'TIP',
           field: 'tip',
-          width: 60,
+          width: 90,
           sorter: 'string',
           headerFilter: 'input',
           headerFilterPlaceholder: 'Filtrar...',
@@ -790,56 +885,35 @@
             );
           },
         },
-        {
-          title: 'Inicial',
-          field: 'saldo_inicial',
-          width: 68,
-          hozAlign: 'right',
-          formatter: function (cell) {
-            return fmtDays(cell.getValue());
-          },
-        },
-        {
-          title: 'Dev.',
-          field: 'total_devengado',
-          width: 62,
-          hozAlign: 'right',
-          formatter: function (cell) {
-            return (
-              '<span class="text-success">' +
-              fmtDays(cell.getValue()) +
-              '</span>'
-            );
-          },
-        },
-        {
-          title: 'Dis.',
-          field: 'total_disfrutado',
-          width: 62,
-          hozAlign: 'right',
-          formatter: function (cell) {
-            let v = Number(cell.getValue() || 0);
-            return v > 0
-              ? '<span class="text-danger">' + fmtDays(v) + '</span>'
-              : fmtDays(v);
-          },
-        },
-        {
-          title: 'Final',
-          field: 'saldo_final',
-          width: 68,
-          hozAlign: 'right',
-          formatter: function (cell) {
-            let val = Number(cell.getValue() || 0);
-            let css =
-              val < 0 ? 'text-danger fw-semibold' : 'text-success fw-semibold';
-            return '<span class="' + css + '">' + fmtDays(val) + '</span>';
-          },
-        },
+        ...[
+          { title: 'Saldo Total', field: 'saldo_total' },
+          { title: 'Saldo Descansos', field: 'saldo_especial' },
+          { title: 'Saldo Festivos', field: 'saldo_normal' },
+          { title: 'Devengados Descansos', field: 'devengado_especial' },
+          { title: 'Disfrutados Descansos', field: 'disfrutado_especial' },
+          { title: 'Devengados Festivos', field: 'devengado_normal' },
+          { title: 'Disfrutados Festivos', field: 'disfrutado_normal' },
+        ].map(function (column) {
+          return {
+            ...column,
+            width: 120,
+            headerWordWrap: true,
+            sorter: 'number',
+            hozAlign: 'right',
+            headerTooltip: column.title + ' acumulados hasta el año seleccionado',
+            formatter: column.field.startsWith('disfrutado_')
+              ? formatDisfrutadoBolsa
+              : formatSaldoBolsa,
+          };
+        }),
       ],
       initialSort: [
         { column: 'escalafon', dir: 'asc' },
       ],
+    });
+
+    st.saldosReady = new Promise(function (resolve) {
+      st.saldosTabulator.on('tableBuilt', resolve);
     });
 
     st.saldosTabulator.on('cellMouseDown', function (_e, cell) {
@@ -905,14 +979,21 @@
       if (!res.ok)
         throw new Error(await parseApiError(res, 'Error al cargar saldos'));
       let json = await res.json();
-      let rows = Array.isArray(json.saldos) ? json.saldos : [];
+      if (seq !== st.saldosReqSeq) return;
+      if (!json || !Array.isArray(json.saldos)) {
+        throw new Error('Respuesta inválida al consultar los saldos');
+      }
+      let rows = json.saldos;
       if (hintEl)
         hintEl.textContent =
           rows.length + ' acumulados' + (anio ? ' · ' + anio : '');
       let tab = ensureSaldosTabulator();
-      if (!tab) return;
+      if (!tab) throw new Error('No se pudo inicializar la tabla de saldos');
+      await st.saldosReady;
+      if (seq !== st.saldosReqSeq) return;
       let selectionSnapshot = new Set(st.ajusteSelected);
-      tab.setData(rows);
+      await tab.setData(rows);
+      if (seq !== st.saldosReqSeq) return;
       // Restaurar desde snapshot: setData dispara rowSelectionChanged que vacía st.ajusteSelected
       st.ajusteSelected = selectionSnapshot;
       restoreAjusteSelectionOnTable();
@@ -931,6 +1012,7 @@
           st.activeRowEl = activeEl;
           st.selectedSaldo = activeData;
           await loadMovimientosForSaldo(activeData);
+          if (seq !== st.saldosReqSeq) return;
         } else {
           st.activeSaldoKey = '';
           clearActiveSaldoVisual();
@@ -940,10 +1022,12 @@
 
       if (rows.length > 0) {
         showSaldosPanel(true);
+        tab.redraw(true);
         let emptyElOk = document.getElementById('ledgerSaldosEmptyMsg');
         if (emptyElOk) emptyElOk.style.display = 'none';
       } else {
         clearMovimientos();
+        setSaldosEmptyMessage('Sin saldos para este año');
         showSaldosPanel(false);
         let emptyEl = document.getElementById('ledgerSaldosEmptyMsg');
         if (emptyEl) emptyEl.style.display = '';
@@ -951,6 +1035,8 @@
     } catch (err) {
       if (seq !== st.saldosReqSeq) return;
       if (hintEl) hintEl.textContent = 'Error al cargar';
+      setSaldosEmptyMessage('No se pudieron cargar los saldos');
+      showSaldosPanel(false);
       console.error('[Ledger saldos]', err.message);
     }
   }
@@ -1055,6 +1141,18 @@
           },
         },
 
+        {
+          title: 'Bolsa',
+          field: 'bolsa',
+          width: 80,
+          headerFilter: 'input',
+          headerFilterPlaceholder: 'Filtrar...',
+          formatter: function (cell) {
+            let v = String(cell.getValue() || 'normal');
+            let cls = v === 'especial' ? 'bg-warning text-dark' : 'bg-secondary';
+            return '<span class="badge ' + cls + ' fw-normal">' + asText(v) + '</span>';
+          },
+        },
         {
           title: 'Días',
           field: 'cantidad_dias',
@@ -1173,7 +1271,11 @@
           await parseApiError(res, 'Error al cargar movimientos')
         );
       let json = await res.json();
-      let movs = Array.isArray(json.movimientos) ? json.movimientos : [];
+      if (seq !== st.movReqSeq) return;
+      if (!json || !Array.isArray(json.movimientos)) {
+        throw new Error('Respuesta inválida al consultar los movimientos');
+      }
+      let movs = json.movimientos;
       if (hintEl)
         hintEl.textContent =
           asText(agenteIdentity(rowData)) + ' · ' + movs.length + ' mov.';
@@ -1197,20 +1299,20 @@
       prevBtn.dataset.bound = '1';
       prevBtn.addEventListener('click', async function () {
         if (anioInput) anioInput.value = String(Number(anioInput.value) - 1);
-        await loadSaldos();
+        await app.refreshLedger();
       });
     }
     if (nextBtn && !nextBtn.dataset.bound) {
       nextBtn.dataset.bound = '1';
       nextBtn.addEventListener('click', async function () {
         if (anioInput) anioInput.value = String(Number(anioInput.value) + 1);
-        await loadSaldos();
+        await app.refreshLedger();
       });
     }
     if (anioInput && !anioInput.dataset.bound) {
       anioInput.dataset.bound = '1';
       anioInput.addEventListener('change', async function () {
-        await loadSaldos();
+        await app.refreshLedger();
       });
     }
 
@@ -1218,7 +1320,7 @@
     if (btnRefresh && !btnRefresh.dataset.bound) {
       btnRefresh.dataset.bound = '1';
       btnRefresh.addEventListener('click', async function () {
-        await loadSaldos();
+        await app.refreshLedger();
       });
     }
 
@@ -1226,44 +1328,7 @@
     if (btnConsolidar && !btnConsolidar.dataset.bound) {
       btnConsolidar.dataset.bound = '1';
       btnConsolidar.addEventListener('click', async function () {
-        let hintEl = document.getElementById('ledgerSaldosHint');
-        let prevHtml = btnConsolidar.innerHTML;
-        btnConsolidar.disabled = true;
-        btnConsolidar.innerHTML =
-          '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
-        if (hintEl) hintEl.textContent = 'Consolidando devengos pendientes...';
-        try {
-          let res = await fetch(
-            '/api/asignaciones/devengos/consolidar-pendientes',
-            {
-              method: 'POST',
-              headers: getHeaders(true),
-              body: JSON.stringify({}),
-            }
-          );
-          if (!res.ok) {
-            throw new Error(
-              await parseApiError(
-                res,
-                'Error al consolidar devengos pendientes'
-              )
-            );
-          }
-          let payload = await res.json();
-          if (hintEl) {
-            hintEl.textContent =
-              (payload && payload.message) ||
-              'Devengos pendientes consolidados correctamente';
-          }
-          await loadSaldos();
-          await refreshPendientesResumen();
-        } catch (err) {
-          if (hintEl) hintEl.textContent = err.message || 'Error al consolidar';
-          console.error('[Ledger consolidar pendientes]', err.message);
-        } finally {
-          btnConsolidar.innerHTML = prevHtml;
-          await refreshPendientesResumen();
-        }
+        await app.refreshLedger();
       });
     }
 
@@ -1277,7 +1342,7 @@
           if (anio) qs.set('anio', String(anio));
           let res = await fetch(
             '/api/asignaciones-reglas/ledger-saldos-mensuales/export?' +
-              qs.toString(),
+            qs.toString(),
             { headers: getHeaders(false), cache: 'no-store' }
           );
           if (!res.ok)
@@ -1311,7 +1376,7 @@
           }
           let res = await fetch(
             '/api/asignaciones-reglas/ledger-movimientos/export?' +
-              qs.toString(),
+            qs.toString(),
             { headers: getHeaders(false), cache: 'no-store' }
           );
           if (!res.ok)
@@ -1454,7 +1519,6 @@
     applyRuntimeMarker();
     setAjusteSelectionSummary();
     syncAjusteButtons();
-    await refreshPendientesResumen();
-    await loadSaldos();
+    await app.refreshLedger();
   };
 })();

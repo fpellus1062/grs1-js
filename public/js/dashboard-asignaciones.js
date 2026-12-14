@@ -12,6 +12,7 @@
   let app = window.GRS1Dashboard;
   let _ = app._asig || {};
   let DateTime = window.luxon && window.luxon.DateTime;
+  let contextoFechasActividad = null;
   let FALLBACK_MONTHS = [
     'Enero',
     'Febrero',
@@ -139,13 +140,21 @@
   }
 
   function getAsigCuadranteDateBounds() {
-    let days = Array.isArray(app.asignacionesState.cuadranteDays)
-      ? app.asignacionesState.cuadranteDays
-      : [];
+    let cuadrante = app.asignacionesState.cuadranteSeleccionado;
+    if (cuadrante) {
+      let inicio = normalizeIsoDateOrEmpty(String(cuadrante.fecha_inicio || '').slice(0, 10));
+      let fin = normalizeIsoDateOrEmpty(String(cuadrante.fecha_fin || '').slice(0, 10));
+      if (inicio && fin && inicio <= fin) return { min: inicio, max: fin };
+    } else if (cuadrante === null) {
+      return { min: '', max: '' };
+    }
+    let days = cuadrante
+      ? (Array.isArray(cuadrante.dias) ? cuadrante.dias : [])
+      : (Array.isArray(app.asignacionesState.cuadranteDays) ? app.asignacionesState.cuadranteDays : []);
     if (!days.length) return { min: '', max: '' };
     let keys = days
       .map(function (d) {
-        return String(d && d.key ? d.key : '').slice(0, 10);
+        return String(d && (d.key || d.fecha) ? d.key || d.fecha : '').slice(0, 10);
       })
       .filter(function (k) {
         return /^\d{4}-\d{2}-\d{2}$/.test(k);
@@ -158,7 +167,7 @@
   function updateAsigFechasContinuasLabel() {
     let label = document.getElementById('asigActividadFilterFechasContinuasLabel');
     if (!label) return;
-    label.textContent = 'Fechas continuas';
+    label.textContent = 'Fechas continuas (Días seguidos)';
   }
 
   function parseDiasContinuos(value) {
@@ -167,18 +176,25 @@
   }
 
   function syncAsigActividadDateInputs(fechaInicioEl, fechaFinEl) {
-    let range = ensureAsigActividadDateRangeState();
     let bounds = getAsigCuadranteDateBounds();
+    let cuadrante = app.asignacionesState.cuadranteSeleccionado;
+    let contexto = String(cuadrante && cuadrante.id || '') + '|' + bounds.min + '|' + bounds.max;
+    if (contextoFechasActividad !== null && contextoFechasActividad !== contexto) {
+      app.asignacionesState.actividadFechaInicio = '';
+      app.asignacionesState.actividadFechaFin = '';
+    }
+    contextoFechasActividad = contexto;
+    let range = ensureAsigActividadDateRangeState();
 
     if (fechaInicioEl) {
-      fechaInicioEl.value = range.inicio || '';
       fechaInicioEl.min = bounds.min || '';
       fechaInicioEl.max = bounds.max || '';
+      fechaInicioEl.value = range.inicio || bounds.min || '';
     }
     if (fechaFinEl) {
-      fechaFinEl.value = range.fin || '';
       fechaFinEl.min = bounds.min || '';
       fechaFinEl.max = bounds.max || '';
+      fechaFinEl.value = range.fin || bounds.max || '';
     }
   }
 
@@ -258,20 +274,25 @@
 
     // Entrada fija "Con Actividad" (sentinel -1): siempre visible en la cabecera del panel
     let conActChecked = selected.indexOf(-2) !== -1 ? ' checked' : '';
+    let continuasEl = document.getElementById('asigActividadFilterFechasContinuas');
     let conActividadHtml =
       '<label class="asig-act-filter-item asig-act-filter-item--special">' +
       '<input type="checkbox" class="form-check-input asig-act-filter-chk" data-id="-2"' + conActChecked + '>' +
       '<span class="asig-act-filter-dot" style="background:#e8f5e9;border:1px solid #81c784"></span>' +
       '<span class="asig-act-filter-body">' +
       '<span class="asig-act-filter-head">' +
-      '<span class="asig-act-filter-title fst-italic">Con Actividad</span>' +
+      '<span class="asig-act-filter-title fst-italic">Con Actividad' +
+      (continuasEl instanceof HTMLInputElement && parseDiasContinuos(continuasEl.value) > 0
+        ? ' (' + parseDiasContinuos(continuasEl.value) + ' días seguidos)'
+        : ' (algún día)') + '</span>' +
+      '</span>' +
       '</span>' +
       '</span>' +
       '</label>';
 
     // Entrada fija "Sin Actividad" (sentinel -1): siempre visible en la cabecera del panel
     let sinActChecked = selected.indexOf(-1) !== -1 ? ' checked' : '';
-    let continuasEl = document.getElementById('asigActividadFilterFechasContinuas');
+
     let sinActividadHtml =
       '<label class="asig-act-filter-item asig-act-filter-item--special">' +
       '<input type="checkbox" class="form-check-input asig-act-filter-chk" data-id="-1"' + sinActChecked + '>' +
@@ -354,52 +375,52 @@
     app.asignacionesState.devengosWatch = snap;
   }
 
-    function markDevengosWatchPending(borradorId) {
-      let targetId = Number(borradorId);
-      if (!targetId) return;
+  function markDevengosWatchPending(borradorId) {
+    let targetId = Number(borradorId);
+    if (!targetId) return;
 
-      let rows = Array.isArray(app.asignacionesState.borradores)
-        ? app.asignacionesState.borradores
-        : [];
-      let selected = rows.find(function (b) {
-        return Number(b && b.id) === targetId;
-      });
-      if (selected) {
-        selected.devengos_pendientes = true;
-      }
-
-      let prevSnap = app.asignacionesState.devengosWatch || null;
-      app.asignacionesState.devengosWatch = {
-        borradorId: targetId,
-        pending: true,
-        updatedAt:
-          prevSnap && Number(prevSnap.borradorId) === targetId
-            ? prevSnap.updatedAt || null
-            : selected && selected.devengos_updated_at
-              ? String(selected.devengos_updated_at)
-              : null,
-      };
+    let rows = Array.isArray(app.asignacionesState.borradores)
+      ? app.asignacionesState.borradores
+      : [];
+    let selected = rows.find(function (b) {
+      return Number(b && b.id) === targetId;
+    });
+    if (selected) {
+      selected.devengos_pendientes = true;
     }
 
-    function applyDevengosPendingState(payload, borradorId) {
-      let pending = !!(
-        payload &&
-        payload.devengos &&
-        payload.devengos.pending === true
+    let prevSnap = app.asignacionesState.devengosWatch || null;
+    app.asignacionesState.devengosWatch = {
+      borradorId: targetId,
+      pending: true,
+      updatedAt:
+        prevSnap && Number(prevSnap.borradorId) === targetId
+          ? prevSnap.updatedAt || null
+          : selected && selected.devengos_updated_at
+            ? String(selected.devengos_updated_at)
+            : null,
+    };
+  }
+
+  function applyDevengosPendingState(payload, borradorId) {
+    let pending = !!(
+      payload &&
+      payload.devengos &&
+      payload.devengos.pending === true
+    );
+    if (!pending && payload && payload.asignacion) {
+      pending = !!(
+        payload.asignacion.devengos &&
+        payload.asignacion.devengos.pending === true
       );
-      if (!pending && payload && payload.asignacion) {
-        pending = !!(
-          payload.asignacion.devengos &&
-          payload.asignacion.devengos.pending === true
-        );
-      }
-      if (pending) {
-        markDevengosWatchPending(borradorId || _.getSelectedBorradorId());
-      }
     }
+    if (pending) {
+      markDevengosWatchPending(borradorId || _.getSelectedBorradorId());
+    }
+  }
 
-    app.markAsignacionesDevengosPending = markDevengosWatchPending;
-    app.applyAsignacionesDevengosPendingState = applyDevengosPendingState;
+  app.markAsignacionesDevengosPending = markDevengosWatchPending;
+  app.applyAsignacionesDevengosPendingState = applyDevengosPendingState;
 
   function getDevengosPollIntervalMs() {
     let configuredRaw =
@@ -427,11 +448,11 @@
       let ts = Date.now();
       let res = await fetch(
         '/api/asignaciones/borradores/' +
-          periodo.anio +
-          '/' +
-          periodo.mes +
-          '?_ts=' +
-          encodeURIComponent(String(ts)),
+        periodo.anio +
+        '/' +
+        periodo.mes +
+        '?_ts=' +
+        encodeURIComponent(String(ts)),
         { headers: _.headers(), cache: 'no-store' }
       );
       if (!res.ok) return;
@@ -618,8 +639,8 @@
       String(
         (app.asignacionesState.control &&
           app.asignacionesState.control.nombre) ||
-          (borradorActual && borradorActual.nombre) ||
-          'Sin borrador'
+        (borradorActual && borradorActual.nombre) ||
+        'Sin borrador'
       ).trim() || 'Sin borrador';
     let cuadranteSel = app.asignacionesState.cuadranteSeleccionado || {};
     let cuadranteNombre =
@@ -716,13 +737,13 @@
     doc.setFontSize(8);
     doc.text(
       'Cuadrante: ' +
-        cuadranteNombre +
-        ' · Ventana: ' +
-        ventanaInicio +
-        ' -> ' +
-        ventanaFin +
-        ' · Borrador: ' +
-        borradorNombre,
+      cuadranteNombre +
+      ' · Ventana: ' +
+      ventanaInicio +
+      ' -> ' +
+      ventanaFin +
+      ' · Borrador: ' +
+      borradorNombre,
       40,
       46
     );
@@ -807,6 +828,11 @@
       exportPdfBtn.disabled = false;
       exportPdfBtn.classList.remove('disabled');
     }
+    let exportCsvBtn = document.getElementById('btnExportCsvAsig');
+    if (exportCsvBtn) {
+      exportCsvBtn.disabled = false;
+      exportCsvBtn.classList.remove('disabled');
+    }
     let groupPelotonBtn = document.getElementById('btnGroupByPeloton');
     if (groupPelotonBtn) {
       // @ts-ignore
@@ -834,16 +860,17 @@
         // @ts-ignore
         e.target && e.target.closest
           ? // @ts-ignore
-            e.target.closest(
-              '#btnExportExcelAsig, #btnExportPdfAsig, #btnGroupByPeloton, #btnGroupByEmpleo, #btnGroupClear'
-            )
+          e.target.closest(
+            '#btnExportExcelAsig, #btnExportPdfAsig, #btnExportCsvAsig, #btnGroupByPeloton, #btnGroupByEmpleo, #btnGroupClear'
+          )
           : null;
       if (!target) return;
 
       e.preventDefault();
 
-      if (target.id === 'btnExportExcelAsig') {
+      if (target.id === 'btnExportExcelAsig' || target.id === 'btnExportCsvAsig') {
         try {
+          let esCsv = target.id === 'btnExportCsvAsig';
           let periodo = _.getPeriodo();
           if (!periodo.anio || !periodo.mes) {
             _.showAlert(
@@ -858,6 +885,11 @@
             mes: String(periodo.mes),
           });
           let cuadrante = app.asignacionesState.cuadranteSeleccionado;
+          if (esCsv && (!cuadrante || !cuadrante.id || !borrId)) {
+            _.showAlert('Selecciona un cuadrante y un borrador para exportar el CSV.', 'warning');
+            return;
+          }
+          if (esCsv) params.set('formato', 'csv');
           if (cuadrante && cuadrante.id) {
             params.set('cuadrante_id', String(cuadrante.id));
           }
@@ -879,13 +911,13 @@
             let err = await res.json().catch(function () {
               return { error: 'Error al exportar cuadrante' };
             });
-            throw new Error(err.error || 'Error al exportar cuadrante');
+            throw new Error(err.message || err.error || 'Error al exportar cuadrante');
           }
           let blob = await res.blob();
           let url = URL.createObjectURL(blob);
           let disposition = res.headers.get('Content-Disposition') || '';
           let match = disposition.match(/filename="?([^";]+)"?/i);
-          let filename = match && match[1] ? match[1] : 'cuadrante.xlsx';
+          let filename = match && match[1] ? match[1] : (esCsv ? 'asignaciones_intercambio.csv' : 'cuadrante.xlsx');
           let link = document.createElement('a');
           link.href = url;
           link.download = filename;
@@ -941,50 +973,6 @@
     });
   }
 
-  const DESCANSOS_ESPECIALES_SELECTION_KEY =
-    'grs1.asignaciones.descansosEspeciales.selection';
-
-  function readDescansosEspecialesSelectionMap() {
-    try {
-      let raw = sessionStorage.getItem(DESCANSOS_ESPECIALES_SELECTION_KEY);
-      if (!raw) return {};
-      let parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch (_e) {
-      return {};
-    }
-  }
-
-  function getDescansosEspecialesSelectionForBorrador(borradorId) {
-    let key = String(Number(borradorId) || '');
-    if (!key) return [];
-    let map = readDescansosEspecialesSelectionMap();
-    let stored = Array.isArray(map[key]) ? map[key] : [];
-    return Array.from(
-      new Set(
-        stored
-          .map(function (value) {
-            return Number(value);
-          })
-          .filter(function (value) {
-            return Number.isInteger(value) && value > 0;
-          })
-      )
-    );
-  }
-
-  function clearDescansosEspecialesSelectionForBorrador(borradorId) {
-    let key = String(Number(borradorId) || '');
-    if (!key) return;
-    let map = readDescansosEspecialesSelectionMap();
-    if (!Object.prototype.hasOwnProperty.call(map, key)) return;
-    delete map[key];
-    sessionStorage.setItem(
-      DESCANSOS_ESPECIALES_SELECTION_KEY,
-      JSON.stringify(map)
-    );
-  }
-
   function normalizeManualReglaOverride(regla) {
     if (!regla) return null;
     return {
@@ -1005,6 +993,7 @@
       excluir_festivos:
         regla.excluir_festivos === undefined ? true : !!regla.excluir_festivos,
       prioridad: Number(regla.prioridad) || 100,
+      categoria_regla: regla.categoria_regla || null,
     };
   }
 
@@ -1126,16 +1115,16 @@
 
     if (contextEl) {
       contextEl.textContent = isOnboarding
-        ? 'Paso inicial: seleccione la regla especial y guarde el cálculo manual de devengos para el período ' +
-          p.anio +
-          '/' +
-          String(p.mes).padStart(2, '0') +
-          '. La acción se grabará para todos los agentes.'
+        ? 'Seleccione las reglas de cuadrante para el período ' +
+        p.anio +
+        '/' +
+        String(p.mes).padStart(2, '0') +
+        '. La acción se grabará para todos los agentes.'
         : 'Se validará el borrador de ' +
-          p.anio +
-          '/' +
-          String(p.mes).padStart(2, '0') +
-          ' y reemplazará el definitivo del período.';
+        p.anio +
+        '/' +
+        String(p.mes).padStart(2, '0') +
+        ' y reemplazará el definitivo del período.';
     }
 
     let titleEl = document.getElementById('asigValidarModalLabel');
@@ -1160,8 +1149,8 @@
     resetValidarProgress();
     if (reglasTitle) {
       reglasTitle.textContent = isOnboarding
-        ? 'Reglas especiales candidatas'
-        : 'Reglas especiales opcionales al validar';
+        ? 'Reglas de cuadrante candidatas'
+        : 'Reglas de asignaciones';
     }
     if (reglasHelp) reglasHelp.textContent = '';
     if (reglasStatus) {
@@ -1170,11 +1159,10 @@
     }
     if (reglasList) reglasList.innerHTML = '';
 
-    let selectedReglasEspecialesIds = getDescansosEspecialesSelectionForBorrador(
-      borradorId
-    );
+    let selectedReglasEspecialesIds = [];
+    let reglasDisponibles = !isOnboarding;
 
-    try {
+    if (isOnboarding) try {
       let previewRes = await fetch(
         '/api/asignaciones/validar/preview-reglas-especiales',
         {
@@ -1186,6 +1174,8 @@
           body: JSON.stringify({
             anio: p.anio,
             mes: p.mes,
+            cuadrante_id: Number(opts.cuadranteId) || null,
+            categoria_regla: 'Regla_Cuadrante',
           }),
         }
       );
@@ -1196,9 +1186,13 @@
         );
       }
       let previewJson = await previewRes.json();
+      if (previewJson.reglas_ya_aplicadas) {
+        throw new Error('Este cuadrante ya tiene reglas aplicadas.');
+      }
       reglas = Array.isArray(previewJson.reglas_candidatas)
         ? previewJson.reglas_candidatas
         : [];
+      reglasDisponibles = true;
       if (isOnboarding) {
         if (!selectedReglasEspecialesIds.length && reglas.length === 1) {
           selectedReglasEspecialesIds = [Number(reglas[0].id)].filter(function (id) {
@@ -1212,16 +1206,16 @@
         if (reglasHelp) {
           let cuadranteTxt = cuadrante
             ? 'Cuadrante #' +
-              String(cuadrante.id || '-') +
-              ' · ' +
-              String(cuadrante.fecha_inicio || '-') +
-              ' a ' +
-              String(cuadrante.fecha_fin || '-')
+            String(cuadrante.id || '-') +
+            ' · ' +
+            String(cuadrante.fecha_inicio || '-') +
+            ' a ' +
+            String(cuadrante.fecha_fin || '-')
             : 'Cuadrante del período activo';
           reglasHelp.textContent = isOnboarding
             ? cuadranteTxt
             : cuadranteTxt +
-              ' · Estas reglas se aplicarán junto con la validación del borrador si las marcas.';
+            ' · Estas reglas se aplicarán junto con la validación del borrador si las marcas.';
         }
         let preselectedSet = new Set(
           selectedReglasEspecialesIds.map(function (id) {
@@ -1235,7 +1229,7 @@
               : 'Regla #' + String(regla.id);
             let actividad = regla.actividad_codigo
               ? String(regla.actividad_codigo)
-              : '[DSC]';
+              : regla.grupo_nombre || 'Todas las actividades';
             let checked = preselectedSet.has(Number(regla.id))
               ? ' checked'
               : '';
@@ -1264,8 +1258,8 @@
         if (reglasStatus) {
           reglasStatus.textContent = isOnboarding
             ? (selectedReglasEspecialesIds.length && reglas.length === 1
-              ? 'Se ha preseleccionado una regla especial (opcional).'
-              : 'La selección de reglas especiales es opcional.')
+              ? 'Se ha preseleccionado una regla de cuadrante (opcional).'
+              : 'La selección de reglas de cuadrante es opcional.')
             : 'Si existe una regla activa especial para el cuadrante, aparecerá aquí como opción adicional. Si marcas varias, el backend resolverá conflictos por prioridad.';
         }
         reglasList
@@ -1281,6 +1275,7 @@
           });
       }
     } catch (e) {
+      if (reglasWrap) reglasWrap.classList.remove('d-none');
       if (reglasStatus) {
         reglasStatus.textContent =
           e.message || 'No se pudieron cargar reglas especiales';
@@ -1302,7 +1297,7 @@
     acceptSwitch.onchange = function () {
       let accepted = !!acceptSwitch.checked;
       acceptLabel.textContent = accepted ? 'Sí' : 'No';
-      newConfirmBtn.disabled = !accepted;
+      newConfirmBtn.disabled = !accepted || !reglasDisponibles;
     };
 
     newConfirmBtn.addEventListener('click', async function () {
@@ -1331,7 +1326,7 @@
           if (!selectedIds.length) {
             updateValidarProgress(
               100,
-              '100% · Cuadrante confirmado sin reglas especiales. Cerrando ventana...'
+              '100% · Cuadrante confirmado sin reglas de cuadrante. Cerrando ventana...'
             );
             await waitValidarProgressClose();
             bootstrap.Modal.getOrCreateInstance(modalEl).hide();
@@ -1343,27 +1338,20 @@
               });
             }
             _.showAlert(
-              'Cuadrante confirmado sin aplicar reglas especiales.',
+              'Cuadrante confirmado sin aplicar reglas de cuadrante.',
               'success'
             );
             return;
           }
 
-          if (!app.asignacionesState.meta || !Array.isArray(app.asignacionesState.meta.agentes) || !app.asignacionesState.meta.agentes.length) {
-            if (reglasStatus) {
-              reglasStatus.textContent = 'Cargando agentes...';
-              reglasStatus.className = 'small text-muted mb-2';
-            }
-            try {
-              let metaRes = await fetch('/api/asignaciones/meta', { headers: _.headers ? _.headers() : {} });
-              if (metaRes.ok) {
-                let metaJson = await metaRes.json();
-                app.asignacionesState.meta = metaJson;
-              }
-            } catch (_metaErr) { /* ignorar, se comprobará a continuación */ }
+          if (reglasStatus) {
+            reglasStatus.textContent = 'Cargando agentes...';
+            reglasStatus.className = 'small text-muted mb-2';
           }
-          let metaAgentes =
-            (app.asignacionesState.meta && app.asignacionesState.meta.agentes) || [];
+          let metaRes = await fetch('/api/asignaciones/meta', { headers: _.headers ? _.headers() : {} });
+          if (!metaRes.ok) throw new Error('No se pudieron cargar los agentes del cuadrante.');
+          let metaJson = await metaRes.json();
+          let metaAgentes = Array.isArray(metaJson.agentes) ? metaJson.agentes : [];
           let agentes = metaAgentes
             .map(function (agente) {
               return {
@@ -1396,8 +1384,6 @@
               })
           );
           let previewItems = [];
-          let previewBase = null;
-
           for (let i = 0; i < selectedIds.length; i += 1) {
             let selectedRule = ruleMap.get(selectedIds[i]);
             if (!selectedRule) {
@@ -1406,42 +1392,6 @@
             let ruleOverride = normalizeManualReglaOverride(selectedRule);
             if (!ruleOverride) {
               throw new Error('La regla seleccionada no es válida.');
-            }
-
-            if (!ruleOverride.actividad_id) {
-              throw new Error(
-                'La regla "' + String(selectedRule.descripcion || selectedRule.id) +
-                '" no tiene actividad_id en base de datos. Actualiza la regla antes de continuar.'
-              );
-            }
-
-            previewBase = null;
-            if (ruleOverride.actividad_id) {
-              let representativeAgent = agentes[0];
-              let previewRes = await fetch('/api/asignaciones-reglas/preview', {
-                method: 'POST',
-                headers: jsonHeaders,
-                body: JSON.stringify({
-                  agente_id: representativeAgent.id,
-                  actividad_id: ruleOverride.actividad_id,
-                  fecha: String((cuadrante && cuadrante.fecha_inicio) || p.anio + '-' + String(p.mes).padStart(2, '0') + '-01'),
-                  fecha_hasta: String((cuadrante && cuadrante.fecha_fin) || p.anio + '-' + String(p.mes).padStart(2, '0') + '-28'),
-                  regla_override: ruleOverride,
-                }),
-              });
-              let previewJson = null;
-              try {
-                previewJson = await previewRes.json();
-              } catch (_e) {
-                previewJson = null;
-              }
-              if (!previewRes.ok || !(previewJson && previewJson.preview)) {
-                throw new Error(
-                  (previewJson && previewJson.message) ||
-                    'No se pudo calcular el preview de la regla seleccionada'
-                );
-              }
-              previewBase = previewJson.preview;
             }
 
             let fechaRegla = String(
@@ -1454,31 +1404,22 @@
             );
 
             agentes.forEach(function (agente) {
-              let previewSnapshot = previewBase
-                ? Object.assign({}, previewBase, {
-                    agente: Object.assign({}, previewBase.agente || {}, {
-                      id: agente.id,
-                      empleo_id: agente.empleo_id,
-                      empleo_nombre: agente.empleo_nombre,
-                    }),
-                  })
-                : null;
               previewItems.push({
                 agente_id: agente.id,
                 actividad_id: ruleOverride.actividad_id,
                 borrador_id: null,
-                fecha: (previewBase && previewBase.fecha) || fechaRegla,
-                fecha_hasta: (previewBase && previewBase.fecha_hasta) || fechaHastaRegla,
-                preview_snapshot: previewSnapshot,
+                fecha: fechaRegla,
+                fecha_hasta: fechaHastaRegla,
                 regla_override: ruleOverride,
               });
             });
           }
 
           let bulkPayload = {
+            cuadrante_id: Number(cuadrante && cuadrante.id),
             items: previewItems,
             observaciones:
-              'Devengo manual desde onboarding de descansos especiales',
+              'Devengo por reglas de cuadrante',
           };
           updateValidarProgress(
             75,
@@ -1498,15 +1439,15 @@
           if (!bulkRes.ok || !(bulkJson && bulkJson.ok !== false)) {
             throw new Error(
               (bulkJson && bulkJson.message) ||
-                'No se pudieron grabar los movimientos manuales'
+              'No se pudieron grabar los movimientos manuales'
             );
           }
 
-            updateValidarProgress(
-              100,
-              '100% · Cuadrante confirmado correctamente. Cerrando ventana...'
-            );
-            await waitValidarProgressClose();
+          updateValidarProgress(
+            100,
+            '100% · Cuadrante confirmado correctamente. Cerrando ventana...'
+          );
+          await waitValidarProgressClose();
           bootstrap.Modal.getOrCreateInstance(modalEl).hide();
           if (typeof opts.onSaved === 'function') {
             await opts.onSaved({
@@ -1552,14 +1493,13 @@
           75,
           '75% · Validación aplicada. Actualizando el estado del período...'
         );
-        clearDescansosEspecialesSelectionForBorrador(borradorId);
         let payload = await res.json();
         let reglasTxt =
           payload &&
-          Array.isArray(payload.reglas_especiales_aplicadas) &&
-          payload.reglas_especiales_aplicadas.length
+            Array.isArray(payload.reglas_especiales_aplicadas) &&
+            payload.reglas_especiales_aplicadas.length
             ? ' · Reglas especiales seleccionadas: ' +
-              String(payload.reglas_especiales_aplicadas.length)
+            String(payload.reglas_especiales_aplicadas.length)
             : '';
         updateValidarProgress(
           100,
@@ -1646,6 +1586,11 @@
   app.loadAsignacionesCuadrante = async function loadAsignacionesCuadrante(
     forceBorradorId
   ) {
+    syncAsigActividadDateInputs(
+      document.getElementById('asigActividadFilterFechaInicio'),
+      document.getElementById('asigActividadFilterFechaFin')
+    );
+    updateAsigActividadFilterCount();
     let periodo = _.getPeriodo();
     if (!periodo.anio || !periodo.mes) {
       let cuadranteSelEl = document.getElementById('asigCuadrante');
@@ -1819,6 +1764,10 @@
           selected && selected.data && selected.data.saldosDevengo
             ? selected.data.saldosDevengo
             : {},
+        saldosDevengoPorBolsa:
+          selected && selected.data && selected.data.saldosDevengoPorBolsa
+            ? selected.data.saldosDevengoPorBolsa
+            : {},
         requisitosByAgente:
           selected && selected.data && selected.data.requisitosByAgente
             ? selected.data.requisitosByAgente
@@ -1905,6 +1854,67 @@
 
   // ── Event listeners ─────────────────────────────────────────────
 
+  function errorImportacion(result) {
+    let errores = result.details && Array.isArray(result.details.errores)
+      ? result.details.errores.map(function (item) {
+        return 'Fila ' + item.fila + ': ' + item.error;
+      }).join('\n')
+      : '';
+    let error = new Error((result.message || 'No se pudo importar el fichero') +
+      (errores ? '\n' + errores : ''));
+    error.importacionRechazada = true;
+    return error;
+  }
+
+  async function leerImportacionCsv(response, onProgress) {
+    let contentType = response.headers.get('Content-Type') || '';
+    if (!contentType.includes('application/x-ndjson')) {
+      let result = await response.json();
+      if (!response.ok || !result.ok) {
+        if (response.status >= 500) throw new Error(result.message || 'Error del servidor');
+        throw errorImportacion(result);
+      }
+      return result;
+    }
+    if (!response.ok || !response.body) {
+      throw new Error('No se pudo leer el progreso de la importación.');
+    }
+    let reader = response.body.getReader();
+    let decoder = new TextDecoder();
+    let buffer = '';
+    let resultado = null;
+    function procesarLinea(linea) {
+      if (!linea.trim()) return;
+      let evento = JSON.parse(linea);
+      if (evento.tipo === 'progreso') {
+        if (!Number.isInteger(evento.procesadas) || !Number.isInteger(evento.total) ||
+          evento.total <= 0 || evento.procesadas < 0 || evento.procesadas > evento.total) {
+          throw new Error('El servidor devolvió un progreso de importación inválido.');
+        }
+        onProgress(evento.procesadas, evento.total);
+      } else if (evento.tipo === 'error') {
+        throw errorImportacion(evento);
+      } else if (evento.tipo === 'resultado' && evento.ok) {
+        resultado = evento;
+      } else {
+        throw new Error('El servidor devolvió una respuesta de importación inválida.');
+      }
+    }
+    for (; ;) {
+      let parte = await reader.read();
+      buffer += decoder.decode(parte.value, { stream: !parte.done });
+      let salto;
+      while ((salto = buffer.indexOf('\n')) !== -1) {
+        procesarLinea(buffer.slice(0, salto));
+        buffer = buffer.slice(salto + 1);
+      }
+      if (parte.done) break;
+    }
+    if (buffer.trim()) procesarLinea(buffer);
+    if (!resultado) throw new Error('La conexión terminó antes de confirmar la importación.');
+    return resultado;
+  }
+
   app.setupAsignacionesEventListeners =
     function setupAsignacionesEventListeners() {
       function isConsultaReadOnly() {
@@ -1954,9 +1964,28 @@
       let importarFichero = document.getElementById('asigImportarFichero');
       let importarErrores = document.getElementById('asigImportarErrores');
       let runImportar = document.getElementById('btnRunAsigImportar');
+      let importarProgreso = document.getElementById('asigImportarProgreso');
+      let importarProgresoTexto = document.getElementById('asigImportarProgresoTexto');
+      let importarProgresoBarra = document.getElementById('asigImportarProgresoBarra');
+      let cancelarImportar = document.getElementById('btnCancelarAsigImportar');
+      let cerrarImportar = document.getElementById('btnCerrarAsigImportar');
+      let importando = false;
+      function progresoImportacion(procesadas, total) {
+        if (!importarProgresoBarra || !importarProgresoTexto) return;
+        let porcentaje = Math.floor(procesadas * 100 / total);
+        importarProgresoBarra.setAttribute('aria-valuenow', String(porcentaje));
+        importarProgresoBarra.setAttribute('aria-valuetext', procesadas + ' de ' + total + ' registros procesados');
+        let barra = importarProgresoBarra.querySelector('.progress-bar');
+        if (barra) barra.style.width = porcentaje + '%';
+        importarProgresoTexto.textContent = procesadas + ' de ' + total +
+          ' registros procesados; pendientes de confirmación.';
+      }
       if (importarBtn && importarModal && importarFichero && importarErrores && runImportar &&
-          importarBtn.dataset.bound !== '1') {
+        importarBtn.dataset.bound !== '1') {
         importarBtn.dataset.bound = '1';
+        importarModal.addEventListener('hide.bs.modal', function (event) {
+          if (importando) event.preventDefault();
+        });
         importarBtn.addEventListener('click', function () {
           if (guardReadOnlyAction()) return;
           if (!_.getSelectedBorradorId() || !app.asignacionesState.cuadranteSeleccionado) {
@@ -1966,6 +1995,7 @@
           importarFichero.value = '';
           importarErrores.textContent = '';
           importarErrores.classList.add('d-none');
+          if (importarProgreso) importarProgreso.classList.add('d-none');
           bootstrap.Modal.getOrCreateInstance(importarModal).show();
         });
         runImportar.addEventListener('click', async function () {
@@ -1982,38 +2012,86 @@
           form.append('fichero', fichero);
           form.append('cuadrante_id', String(cuadrante.id));
           form.append('borrador_id', String(borradorId));
+          importando = true;
           runImportar.disabled = true;
+          importarFichero.disabled = true;
+          if (cancelarImportar) cancelarImportar.disabled = true;
+          if (cerrarImportar) cerrarImportar.disabled = true;
           importarErrores.classList.add('d-none');
+          if (importarProgreso) importarProgreso.classList.remove('d-none');
+          if (importarProgresoTexto) importarProgresoTexto.textContent = 'Validando el fichero...';
+          if (importarProgresoBarra) {
+            importarProgresoBarra.removeAttribute('aria-valuenow');
+            importarProgresoBarra.setAttribute('aria-valuetext', 'Validando el fichero');
+            let barra = importarProgresoBarra.querySelector('.progress-bar');
+            if (barra) {
+              barra.style.width = '100%';
+              barra.classList.remove('bg-danger');
+              barra.classList.add('progress-bar-animated');
+            }
+          }
+          let confirmada = false;
           try {
+            let requestHeaders = _.headers();
+            requestHeaders.Accept = 'application/x-ndjson';
             let response = await fetch('/api/asignaciones/importar-csv', {
               method: 'POST',
-              headers: _.headers(),
+              headers: requestHeaders,
               body: form,
             });
-            let result = await response.json();
-            if (!response.ok || !result.ok) {
-              let errores = result.details && Array.isArray(result.details.errores)
-                ? result.details.errores.map(function (item) {
-                    return 'Fila ' + item.fila + ': ' + item.error;
-                  }).join('\n')
-                : '';
-              throw new Error((result.message || 'No se pudo importar el fichero') +
-                (errores ? '\n' + errores : ''));
-            }
+            let result = await leerImportacionCsv(response, progresoImportacion);
+            confirmada = true;
             if (typeof app.applyAsignacionesDevengosPendingState === 'function') {
               app.applyAsignacionesDevengosPendingState(result, borradorId);
             }
+            if (importarProgresoTexto) importarProgresoTexto.textContent = 'Importación confirmada.';
+            if (importarProgresoBarra) {
+              importarProgresoBarra.setAttribute('aria-valuenow', '100');
+              importarProgresoBarra.setAttribute('aria-valuetext', 'Importación confirmada');
+              let barra = importarProgresoBarra.querySelector('.progress-bar');
+              if (barra) {
+                barra.style.width = '100%';
+                barra.classList.remove('progress-bar-animated');
+              }
+            }
+            await new Promise(function (resolve) { window.setTimeout(resolve, 500); });
+            importando = false;
             bootstrap.Modal.getOrCreateInstance(importarModal).hide();
-            await app.loadAsignacionesCuadrante();
+            try {
+              await app.loadAsignacionesCuadrante();
+            } catch (error) {
+              _.showAlert('Importación completada, pero no se pudo actualizar el cuadrante: ' + error.message, 'danger');
+              return;
+            }
             _.showAlert(
               'Importación completada: ' + result.creadas + ' nuevas y ' + result.editadas + ' editadas.',
               'success'
             );
           } catch (error) {
-            importarErrores.textContent = error.message || 'Error al importar el fichero';
+            importarErrores.textContent = confirmada
+              ? 'La importación se ha confirmado, pero no se pudo actualizar la página. Recargue el cuadrante. ' + (error.message || '')
+              : error.importacionRechazada
+                ? error.message
+                : 'No se pudo confirmar el resultado. Actualice el cuadrante antes de reintentar. ' + (error.message || '');
             importarErrores.classList.remove('d-none');
+            if (importarProgresoTexto) importarProgresoTexto.textContent = confirmada
+              ? 'Importación confirmada.'
+              : error.importacionRechazada ? 'Importación no completada.' : 'Resultado no confirmado.';
+            if (importarProgresoBarra) {
+              importarProgresoBarra.setAttribute('aria-valuetext',
+                importarProgresoTexto ? importarProgresoTexto.textContent : 'Importación interrumpida');
+              let barra = importarProgresoBarra.querySelector('.progress-bar');
+              if (barra) {
+                barra.classList.remove('progress-bar-animated');
+                barra.classList.add('bg-danger');
+              }
+            }
           } finally {
+            importando = false;
             runImportar.disabled = false;
+            importarFichero.disabled = false;
+            if (cancelarImportar) cancelarImportar.disabled = false;
+            if (cerrarImportar) cerrarImportar.disabled = false;
           }
         });
       }
@@ -2071,7 +2149,9 @@
         searchEl.dataset.bound = '1';
         // @ts-ignore
         searchEl.value = app.asignacionesState.searchTerm || '';
-        searchEl.addEventListener('input', function () {
+        searchEl.addEventListener('keydown', function (event) {
+          if (event.key !== 'Enter' || event.isComposing) return;
+          event.preventDefault();
           // @ts-ignore
           app.asignacionesState.searchTerm = searchEl.value || '';
           if (typeof _.clearAsigSelection === 'function') _.clearAsigSelection();
@@ -2125,7 +2205,7 @@
           }
         });
       }
-//Limpiamos Filtros
+      //Limpiamos Filtros
       let clearAllBtn = document.getElementById('asigClearAllFilters');
       if (clearAllBtn && clearAllBtn.dataset.bound !== '1') {
         clearAllBtn.dataset.bound = '1';
@@ -2148,8 +2228,7 @@
           if (searchEl) searchEl.value = '';
           // @ts-ignore
           if (actFilterSearchEl) actFilterSearchEl.value = '';
-          if (actFilterFechaInicioEl) actFilterFechaInicioEl.value = '';
-          if (actFilterFechaFinEl) actFilterFechaFinEl.value = '';
+          syncAsigActividadDateInputs(actFilterFechaInicioEl, actFilterFechaFinEl);
           if (actFilterContinuasEl) actFilterContinuasEl.value = '0';
           renderAsigActividadFilterList('');
           if (typeof _.clearAsigSelection === 'function') _.clearAsigSelection();
@@ -2251,8 +2330,7 @@
           updateAsigFechasContinuasLabel();
           // @ts-ignore
           if (actFilterSearchEl) actFilterSearchEl.value = '';
-          if (actFilterFechaInicioEl) actFilterFechaInicioEl.value = '';
-          if (actFilterFechaFinEl) actFilterFechaFinEl.value = '';
+          syncAsigActividadDateInputs(actFilterFechaInicioEl, actFilterFechaFinEl);
           if (actFilterContinuasEl) actFilterContinuasEl.value = '0';
           renderAsigActividadFilterList('');
           if (typeof _.clearAsigSelection === 'function') _.clearAsigSelection();
@@ -2425,7 +2503,7 @@
             // @ts-ignore
             (borradorSel && borradorSel.value
               ? // @ts-ignore
-                Number(borradorSel.value)
+              Number(borradorSel.value)
               : null) ||
             (_.getSelectedBorradorId ? _.getSelectedBorradorId() : null);
           if (!borradorId) {
@@ -2913,7 +2991,7 @@
                     if (!br.res.ok || (br.json && br.json.ok === false))
                       throw new Error(
                         (br.json && br.json.message) ||
-                          'Error en lote ' + br.lote
+                        'Error en lote ' + br.lote
                       );
                     totalApplied += Number(
                       br.json && br.json.count
@@ -2928,12 +3006,12 @@
                   _.updateBulkProgress(
                     5 + (processedAgents / agenteIds.length) * 75,
                     'Lotes: ' +
-                      Math.min(ci + MAX_PARALLEL, chunks.length) +
-                      '/' +
-                      totalChunks +
-                      ' · ' +
-                      totalApplied +
-                      ' celdas'
+                    Math.min(ci + MAX_PARALLEL, chunks.length) +
+                    '/' +
+                    totalChunks +
+                    ' · ' +
+                    totalApplied +
+                    ' celdas'
                   );
                 }
 
@@ -2946,8 +3024,8 @@
                 );
                 _.showAlert(
                   'Asignación masiva aplicada en borrador: ' +
-                    totalApplied +
-                    ' celdas. El modal permanece abierto.',
+                  totalApplied +
+                  ' celdas. El modal permanece abierto.',
                   'success'
                 );
                 moveBulkAssignedDaysToMarkedList(dias);
@@ -3200,9 +3278,9 @@
               if (!origenDays.length) {
                 _.showAlert(
                   'No se encontró el cuadrante de origen para ' +
-                    origenAnioNum +
-                    '/' +
-                    String(origenMesNum).padStart(2, '0'),
+                  origenAnioNum +
+                  '/' +
+                  String(origenMesNum).padStart(2, '0'),
                   'warning'
                 );
                 return;
@@ -3210,9 +3288,9 @@
               if (!destinoDays.length) {
                 _.showAlert(
                   'No se encontró el cuadrante de destino para ' +
-                    destinoAnioNum +
-                    '/' +
-                    String(destinoMesNum).padStart(2, '0'),
+                  destinoAnioNum +
+                  '/' +
+                  String(destinoMesNum).padStart(2, '0'),
                   'warning'
                 );
                 return;
@@ -3335,7 +3413,7 @@
             // @ts-ignore
             (borradorSel && borradorSel.value
               ? // @ts-ignore
-                Number(borradorSel.value)
+              Number(borradorSel.value)
               : null) ||
             (_.getSelectedBorradorId ? _.getSelectedBorradorId() : null);
           if (!borradorId) {
@@ -3533,7 +3611,7 @@
           _.resetHistorialUiFilters();
           let sourceLogs =
             Array.isArray(app.asignacionesState.historialDateSourceLogs) &&
-            app.asignacionesState.historialDateSourceLogs.length
+              app.asignacionesState.historialDateSourceLogs.length
               ? app.asignacionesState.historialDateSourceLogs
               : [];
           let contentEl = document.getElementById('asigHistorialContent');
@@ -3731,7 +3809,7 @@
               });
               throw new Error(
                 errMark.message ||
-                  'Error al marcar comunicados tras la descarga'
+                'Error al marcar comunicados tras la descarga'
               );
             }
 

@@ -37,24 +37,38 @@ test('CSV requiere tipo y días positivos y admite fechas, mayúsculas y decimal
     assert.throws(() => parse(`Fecha;TIP;Tipo;Dias\n2027-01-01;A;Devengo;${dias}`), /Línea 2: Días/);
   }
   assert.equal(parse('Fecha,TIP,Tipo,Dias\n2027-01-01,A,Descanso,1')[0].tipo_movimiento, 'descanso');
+  const bolsas = parse(
+    'Fecha;TIP;Tipo;Dias;Bolsa\n' +
+    '2027-01-01;A;Devengo;1;Especial\n' +
+    '2027-01-02;A;Descanso;0,5;normal'
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(bolsas.map((item) => item.bolsa))), [
+    'especial',
+    'normal',
+  ]);
+  assert.throws(
+    () => parse('Fecha;TIP;Tipo;Dias;Bolsa\n2027-01-01;A;Devengo;1;otra'),
+    /Línea 2: Bolsa/
+  );
 });
 
 test('la API exige tipo y una cantidad positiva, sin admitir el formato anterior', () => {
   const body = {
     file_name: 'movimientos.csv', file_size: 100,
-    items: [{ fecha: '2027-01-15', tip: 'A', tipo_movimiento: 'descanso', dias: 2 }],
+    items: [{ fecha: '2027-01-15', tip: 'A', tipo_movimiento: 'descanso', dias: 2, bolsa: 'especial' }],
   };
   assert.equal(importarMovimientosLedgerCsvSchema.validate(body).error, undefined);
   for (const item of [
     { fecha: '2027-01-15', tip: 'A', dias: -2 },
     { fecha: '2027-01-15', tip: 'A', tipo_movimiento: 'descanso', dias: -2 },
     { fecha: '2027-01-15', tip: 'A', tipo_movimiento: 'disfrute', dias: 2 },
+    { fecha: '2027-01-15', tip: 'A', tipo_movimiento: 'descanso', dias: 2, bolsa: 'otra' },
   ]) {
     assert.ok(importarMovimientosLedgerCsvSchema.validate({ ...body, items: [item] }).error);
   }
 });
 
-test('la importación registra devengo y descanso con su signo y revierte filas inválidas', async (t) => {
+test('la importación registra cada movimiento en su bolsa y revierte filas inválidas', async (t) => {
   const inserts = [];
   const commands = [];
   const client = {
@@ -79,13 +93,16 @@ test('la importación registra devengo y descanso con su signo y revierte filas 
     items: [
       { ...base, tipo_movimiento: 'devengo' },
       { ...base, tipo_movimiento: 'descanso', dias: 1.5 },
+      { ...base, tipo_movimiento: 'devengo', dias: 0.5, bolsa: 'especial' },
     ],
   }, { id: 9 }, 'GRS1');
-  assert.equal(result.count, 2);
+  assert.equal(result.count, 3);
   assert.deepEqual(inserts.map((p) => p.slice(8, 13)), [
     ['devengo', 1, 2, 4, 6],
     ['descanso', -1, 1.5, 4, 2.5],
+    ['devengo', 1, 0.5, 4, 4.5],
   ]);
+  assert.deepEqual(inserts.map((params) => params[15]), ['normal', 'normal', 'especial']);
   assert.ok(commands.includes('COMMIT'));
 
   commands.length = 0;

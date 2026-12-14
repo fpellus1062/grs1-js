@@ -46,7 +46,7 @@ function validateCondicionDiasByTipo(value, helpers, options = {}) {
 }
 
 const categoriaReglaSchema = Joi.string()
-  .valid('Regla_Normal', 'Regla_Especial')
+  .valid('Regla_Normal', 'Regla_Especial', 'Regla_Cuadrante')
   .allow('', null);
 
 exports.listReglasQuerySchema = Joi.object({
@@ -237,6 +237,7 @@ exports.previewSchema = Joi.object({
     vigencia_desde: dateSchema.allow('', null),
     vigencia_hasta: dateSchema.allow('', null),
     prioridad: Joi.number().integer().min(1).max(9999).default(100),
+    categoria_regla: categoriaReglaSchema,
     _regla_id: Joi.number().integer().allow(null),
   })
     .custom((ruleOverride, helpers) =>
@@ -294,6 +295,7 @@ exports.persistirMovimientoManualSchema = Joi.object({
     vigencia_desde: dateSchema.allow('', null),
     vigencia_hasta: dateSchema.allow('', null),
     prioridad: Joi.number().integer().min(1).max(9999).default(100),
+    categoria_regla: categoriaReglaSchema,
     _regla_id: Joi.number().integer().allow(null),
   })
     .custom((ruleOverride, helpers) =>
@@ -321,11 +323,12 @@ exports.persistirMovimientoManualSchema = Joi.object({
 }, 'manual persist validation');
 
 exports.persistirMovimientoManualBulkSchema = Joi.object({
+  cuadrante_id: Joi.number().integer().positive(),
   items: Joi.array()
     .items(
       Joi.object({
         agente_id: Joi.number().integer().positive().required(),
-        actividad_id: Joi.number().integer().positive().required(),
+        actividad_id: Joi.number().integer().positive().allow(null).required(),
         borrador_id: Joi.number().integer().positive().allow(null),
         fecha: dateSchema.allow('', null),
         fecha_hasta: dateSchema.allow('', null),
@@ -353,6 +356,7 @@ exports.persistirMovimientoManualBulkSchema = Joi.object({
           vigencia_desde: dateSchema.allow('', null),
           vigencia_hasta: dateSchema.allow('', null),
           prioridad: Joi.number().integer().min(1).max(9999).default(100),
+          categoria_regla: categoriaReglaSchema,
           _regla_id: Joi.number().integer().allow(null),
         })
           .custom((ruleOverride, helpers) =>
@@ -368,6 +372,11 @@ exports.persistirMovimientoManualBulkSchema = Joi.object({
   observaciones: Joi.string().trim().min(5).max(5000).required(),
 }).custom((value, helpers) => {
   for (const item of value.items) {
+    if (!value.cuadrante_id && item.actividad_id == null) {
+      return helpers.error('any.custom', {
+        message: 'Debe indicar una actividad para el movimiento manual',
+      });
+    }
     const fecha = item.fecha ? String(item.fecha).trim() : '';
     const fechaHasta = item.fecha_hasta ? String(item.fecha_hasta).trim() : '';
 
@@ -406,6 +415,7 @@ exports.persistirAjusteAgentesBulkSchema = Joi.object({
     otherwise: Joi.required(),
   }),
   actividad_id: Joi.number().integer().positive().allow(null),
+  bolsa: Joi.string().valid('normal', 'especial'),
   observaciones: Joi.string().trim().max(500).allow('', null),
 });
 
@@ -420,6 +430,7 @@ exports.importarMovimientosLedgerCsvSchema = Joi.object({
         tip: Joi.string().trim().max(50).required(),
         tipo_movimiento: Joi.string().trim().lowercase().valid('devengo', 'descanso').required(),
         dias: Joi.number().positive().precision(2).required(),
+        bolsa: Joi.string().trim().lowercase().valid('normal', 'especial'),
         observaciones: Joi.string().trim().max(500).allow('', null),
         line: Joi.number().integer().min(2).allow(null),
       })
